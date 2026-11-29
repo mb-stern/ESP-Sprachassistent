@@ -56,7 +56,7 @@
   ul { list-style: none; padding: 0; margin: 0; }
   li { border-bottom: 1px solid var(--tile-border); padding: .4rem 0; overflow-wrap: anywhere; }
   li small { display: block; }
-  .playing { display: flex; align-items: center; gap: .65rem; min-height: 3rem; }
+  .playing { display: flex; align-items: center; gap: .65rem; }
   .room { margin-bottom: .45rem; padding: .5rem; border: 1px solid var(--tile-border); border-radius: .4rem; }
   .playing img { width: 3rem; height: 3rem; object-fit: cover; border-radius: .25rem; }
   .playing img.station-logo { width: 4.5rem; max-width: 20vw; object-fit: contain; }
@@ -607,11 +607,10 @@ function renderPlaybackDetail(item, cover, members, outputs) {
     el('playbackDetailTitle').textContent = name;
     const article = document.createElement('article');
     article.className = 'room-detail';
-    if (cover || item?.cover || playbackDetail.cover) {
-        const artwork = cover ? coverImage(cover, 'Cover · ' + name) : document.createElement('div');
+    if (cover) {
+        const artwork = coverImage(cover, 'Cover · ' + name);
         artwork.className = 'detail-cover';
-        if (cover) artwork.addEventListener('error', () => { artwork.style.visibility = 'hidden'; }, {once: true});
-        else artwork.setAttribute('aria-hidden', 'true');
+        artwork.addEventListener('error', () => artwork.remove(), {once: true});
         article.append(artwork);
     }
     const info = document.createElement('div');
@@ -658,25 +657,21 @@ function renderOutputs(outputs, force = false) {
         const header = document.createElement('div');
         header.className = 'playing';
         const cover = coverFor(item);
-        if (item.cover) {
+        if (cover) {
             const slot = document.createElement('span');
             slot.className = 'cover-slot';
             slot.classList.toggle('station', !!item.station);
-            if (cover) {
-                const image = coverImage(cover, '');
-                if (item.station) image.classList.add('station-logo');
-                const coverElement = item.target_id ? button('', () => openPlaybackDetail(item, cover)) : image;
-                if (coverElement !== image) {
-                    coverElement.className = 'cover-button';
-                    coverElement.dataset.targetId = item.target_id;
-                    coverElement.setAttribute('aria-label', 'Wiedergabe vergrössern · ' + (item.target_name || 'Wiedergabeziel'));
-                    coverElement.append(image);
-                }
-                image.addEventListener('error', () => {
-                    coverElement.hidden = true;
-                }, {once: true});
-                slot.append(coverElement);
+            const image = coverImage(cover, '');
+            if (item.station) image.classList.add('station-logo');
+            const coverElement = item.target_id ? button('', () => openPlaybackDetail(item, cover)) : image;
+            if (coverElement !== image) {
+                coverElement.className = 'cover-button';
+                coverElement.dataset.targetId = item.target_id;
+                coverElement.setAttribute('aria-label', 'Wiedergabe vergrössern · ' + (item.target_name || 'Wiedergabeziel'));
+                coverElement.append(image);
             }
+            image.addEventListener('error', () => slot.remove(), {once: true});
+            slot.append(coverElement);
             header.append(slot);
         }
         const text = document.createElement('span');
