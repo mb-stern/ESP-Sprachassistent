@@ -170,6 +170,8 @@ class SymconMusikzentrale extends IPSModule
     public function DiscoverMusic(): string
     {
         try {
+            $knownServers = $this->MusicServerRows();
+            $knownPlayers = $this->Players();
             $network = $this->Network();
             $api = new MusicPlayers($network);
             $airPlay = $network->discoverAirPlay();
@@ -257,8 +259,16 @@ class SymconMusikzentrale extends IPSModule
             $this->SonosGroups($players);
             $this->PublishMusicConfiguration();
             $this->ReloadForm();
-            $summary = sprintf('%d Musikserver und %d AirPlay-Empfänger gefunden. %d Player in der Liste.',
-                count($sources), count($airPlay), count($this->Players()));
+            $newServers = count(array_diff_key($this->MusicServerRows(), $knownServers));
+            $newPlayers = array_diff_key($this->Players(), $knownPlayers);
+            $newAirPlay = count(array_filter($newPlayers, static fn ($player) => $player['provider'] === 'airplay'));
+            $otherPlayers = count($newPlayers) - $newAirPlay;
+            $found = [];
+            if ($newServers > 0) $found[] = $newServers . ($newServers === 1 ? ' neuer Musikserver' : ' neue Musikserver');
+            if ($otherPlayers > 0) $found[] = $otherPlayers . ($otherPlayers === 1 ? ' neuer Player' : ' neue Player');
+            if ($newAirPlay > 0) $found[] = $newAirPlay . ($newAirPlay === 1 ? ' neuer AirPlay-Empfänger' : ' neue AirPlay-Empfänger');
+            $summary = $found === [] ? 'Keine neuen Musikserver oder Player gefunden.'
+                : implode(', ', $found) . ' gefunden.';
             if ($airPlay === []) return $summary;
             try {
                 return $this->PrepareAirPlay(true) ? $summary : $summary . ' AirPlay wird eingerichtet.';
@@ -480,7 +490,8 @@ class SymconMusikzentrale extends IPSModule
         return json_encode([
             $form,
             ['type' => 'ValidationTextBox', 'name' => 'EditServerName', 'caption' => 'Name', 'value' => $server['name'] ?? ''],
-            ['type' => 'ValidationTextBox', 'name' => 'EditServerAddress', 'caption' => 'Lokale Serveradresse mit Port', 'value' => $server['url'] ?? ''],
+            ['type' => 'ValidationTextBox', 'name' => 'EditServerAddress', 'caption' => 'Lokale Serveradresse mit Port',
+                'value' => $server['url'] ?? '', 'validate' => '^\s*\S.*$'],
             ['type' => 'PasswordTextBox', 'name' => 'EditPlexToken', 'caption' => 'Plex-Token', 'visible' => !$lms, 'value' => ''],
             ['type' => 'ValidationTextBox', 'name' => 'EditLmsUser', 'caption' => 'LMS-Benutzer (optional)', 'visible' => $lms,
                 'value' => $this->Attribute('Sources')[$id]['user'] ?? ''],
@@ -551,7 +562,8 @@ class SymconMusikzentrale extends IPSModule
         if ($player !== null) {
             $address['value'] = parse_url($player['url'], PHP_URL_HOST);
             $form = [
-                ['type' => 'ValidationTextBox', 'name' => 'EditPlayerName', 'caption' => 'Name', 'value' => $player['name']],
+                ['type' => 'ValidationTextBox', 'name' => 'EditPlayerName', 'caption' => 'Name',
+                    'value' => $player['name'], 'validate' => '^\s*\S.*$'],
                 match ($player['provider']) {
                     'lms' => ['type' => 'Label', 'caption' => 'LMS-Server · ' . $player['url']],
                     'airplay' => ['type' => 'Label', 'caption' => 'AirPlay · ' . $player['url']],

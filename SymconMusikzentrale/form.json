@@ -19,7 +19,7 @@
         ],
         "values":[],
         "form":"return json_decode(MUSIKZENTRALE_ServerRowForm($id, (string) ($MusicServerList['Ident'] ?? '')), true);",
-        "onEdit":"if (isset($MusicServerList['EditServerAddress'])) echo MUSIKZENTRALE_EditServerRow($id, (string) $MusicServerList['Ident'], (bool) $MusicServerList['WasEnabled'], json_encode([$MusicServerList['EditServerAddress'], $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']), $activation);",
+        "onEdit":"if (trim((string) ($MusicServerList['EditServerAddress'] ?? '')) !== '') echo MUSIKZENTRALE_EditServerRow($id, (string) $MusicServerList['Ident'], (bool) $MusicServerList['WasEnabled'], json_encode([$MusicServerList['EditServerAddress'], $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']), $activation);",
         "onAdd":"echo MUSIKZENTRALE_AddServerRow($id, (string) ($MusicServerList['EditServerProvider'] ?? 'lms'), json_encode([$MusicServerList['EditServerAddress'] ?? '', $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']), $activation);",
         "onDelete":"echo MUSIKZENTRALE_DeleteMusicServer($id, (string) $MusicServerList['Ident'], $activation);"}
     ]},
@@ -38,7 +38,7 @@
         ],
         "values":[],
         "form":"return json_decode(MUSIKZENTRALE_PlayerRowForm($id, (string) ($MusicPlayerList['Ident'] ?? '')), true);",
-        "onEdit":"if (isset($MusicPlayerList['EditPlayerName'])) echo MUSIKZENTRALE_EditPlayerRow($id, (string) $MusicPlayerList['Ident'], (bool) $MusicPlayerList['WasEnabled'], json_encode([$MusicPlayerList['EditPlayerName'], $MusicPlayerList['EditPlayerAddress'] ?? null]), $activation);",
+        "onEdit":"if (trim((string) ($MusicPlayerList['EditPlayerName'] ?? '')) !== '') echo MUSIKZENTRALE_EditPlayerRow($id, (string) $MusicPlayerList['Ident'], (bool) $MusicPlayerList['WasEnabled'], json_encode([$MusicPlayerList['EditPlayerName'], $MusicPlayerList['EditPlayerAddress'] ?? null]), $activation);",
         "onAdd":"echo MUSIKZENTRALE_AddPlayer($id, (string) ($MusicPlayerList['EditPlayerAddress'] ?? ''), $activation);"}
     ]}
   ],
