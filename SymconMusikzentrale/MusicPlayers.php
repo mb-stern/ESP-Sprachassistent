@@ -122,19 +122,28 @@ final class MusicPlayers
     public function status(array $target, array $source, array $reader, bool $metadata = true): array
     {
         if ($target['provider'] === 'lms') {
-            $status = $this->net->lms($source, $target['uid'], ['status', '-', 1, 'tags:alcJjK'], 850);
+            $status = $this->net->lms($source, $target['uid'], ['status', '-', 1, 'tags:alcJjKN'], 850);
             if (isset($status['player_connected']) && !$status['player_connected']) throw new RuntimeException('Player getrennt.');
             $track = $status['playlist_loop'][0] ?? [];
             $station = (string) ($status['remote_title'] ?? $track['remote_title'] ?? '');
-            $art = (string) ($track['artwork_url'] ?? '');
-            $coverId = (string) ($track['artwork_track_id'] ?? $track['id'] ?? '');
+            $cover = '';
+            if ($station === '') {
+                $cover = MusicNetwork::localResource($source['url'], (string) ($track['artwork_url'] ?? ''));
+                if ($cover === '') {
+                    foreach (['coverid', 'artwork_track_id', 'id'] as $key) {
+                        $id = (string) ($track[$key] ?? '');
+                        if (!preg_match('/\A[0-9a-f]{1,32}\z/i', $id)) continue;
+                        $cover = $source['url'] . '/music/' . $id . '/cover.jpg';
+                        break;
+                    }
+                }
+            }
             return [
                 'state' => !empty($status['waitingToPlay']) ? 'buffering' : self::state((string) ($status['mode'] ?? '')),
                 'title' => (string) ($track['title'] ?? $status['current_title'] ?? ''),
                 'artist' => (string) ($track['artist'] ?? ''), 'album' => (string) ($track['album'] ?? ''),
                 'station' => $station, 'radio_text' => $station !== '' ? (string) ($status['current_title'] ?? '') : '',
-                'cover_url' => $station === '' ? MusicNetwork::localResource($source['url'], $art !== '' ? $art :
-                    (ctype_digit($coverId) ? '/music/' . $coverId . '/cover.jpg' : '')) : '',
+                'cover_url' => $cover,
                 'volume' => self::level($status['mixer volume'] ?? null),
                 'master' => (string) ($status['sync_master'] ?? ''), 'slaves' => (string) ($status['sync_slaves'] ?? ''),
             ];

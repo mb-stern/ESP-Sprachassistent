@@ -226,6 +226,7 @@ function releaseMusicPointers() {
             applyConnectionState(waiting.next, true, waiting.configurationChanged);
         } else if (state) {
             renderOutputs(state.outputs);
+            void loadCover();
         }
     }, pointerReleaseDelay);
 }
@@ -682,11 +683,11 @@ async function loadCover(confirmedPlayback = false) {
         coverRetry.delete(ref);
         if (state) renderOutputs(state.outputs);
     } catch {
-        const quickRetry = wanted.album && !wanted.station && !coverRetry.has(ref);
+        const quickRetry = !coverRetry.has(ref);
         if (coverRetry.size >= 32) coverRetry.delete(coverRetry.keys().next().value);
         const delay = quickRetry ? 1200 : 30000;
         coverRetry.set(ref, Date.now() + delay);
-        if (quickRetry) setTimeout(loadCover, delay + 20);
+        setTimeout(loadCover, delay + 20);
     } finally {
         coverLoading = false;
         setTimeout(loadCover, 150);
@@ -722,7 +723,10 @@ async function refreshPlayback(previous, revision, expectAlbum = !!previous.albu
             if (!isOngoing(item) || (item.cover && (!expectAlbum || item.album))) return;
         }
     } finally {
-        if (revision === playbackRevision) playbackRefreshPending = false;
+        if (revision === playbackRevision) {
+            playbackRefreshPending = false;
+            void loadCover();
+        }
     }
 }
 
@@ -1139,9 +1143,13 @@ async function pollCurrentPlayback(afterCommand = false) {
 
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) releaseMusicPointers();
-    else pollPlayback();
+    else resumePlayback();
 });
-window.addEventListener('focus', pollPlayback);
+function resumePlayback() {
+    void pollPlayback();
+    void loadCover();
+}
+window.addEventListener('focus', resumePlayback);
 setInterval(pollPlayback, 5000);
 setInterval(pollCurrentPlayback, 1000);
 </script>
