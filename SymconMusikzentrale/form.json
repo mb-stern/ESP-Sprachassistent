@@ -3,22 +3,34 @@
   "actions": [
     {"type":"Button","caption":"Im lokalen Netz suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"},
     {"type":"ExpansionPanel","caption":"Musikserver","items":[
-      {"type":"RowLayout","name":"MusicServerList","items":[]},
-      {"type":"Select","name":"MusicServer","caption":"Musikserver auswählen","options":[],"onChange":"MUSIKZENTRALE_ChooseMusicServer($id, $MusicServer);"},
-      {"type":"Select","name":"Provider","caption":"Servertyp","options":[{"caption":"Plex","value":"plex"},{"caption":"LMS","value":"lms"}],"value":"lms","onChange":"MUSIKZENTRALE_ChangeMusicProvider($id, $Provider, $MusicServer ?? '');"},
-      {"type":"ValidationTextBox","name":"ServerUrl","caption":"Lokale Serveradresse mit Port"},
-      {"type":"ValidationTextBox","name":"ServerName","caption":"Name des Musikservers"},
-      {"type":"PasswordTextBox","name":"PlexToken","caption":"Plex-Token","visible":false},
-      {"type":"ValidationTextBox","name":"LmsUser","caption":"LMS-Benutzer (optional)"},
-      {"type":"PasswordTextBox","name":"LmsPassword","caption":"LMS-Passwort (optional)"},
-      {"type":"Button","caption":"Speichern und Verbindung prüfen","onClick":"echo MUSIKZENTRALE_SaveMusicServer($id, $Provider, $ServerUrl, $ServerName, $PlexToken ?? '', $LmsUser ?? '', $LmsPassword ?? '');"},
-      {"type":"Button","name":"DeleteServerAccess","caption":"Serverzugang löschen","enabled":false,"onClick":"echo MUSIKZENTRALE_DeleteSelectedMusicServer($id, $MusicServer ?? '', $Provider, $ServerUrl);"},
-      {"type":"Label","caption":"Radio Browser ist bereits als Quelle verfügbar. Leere Zugangsfelder behalten gespeicherte Werte."}
+      {"type":"List","name":"MusicServerList","caption":"","rowCount":5,"add":true,"delete":true,
+        "columns":[
+          {"name":"Ident","caption":"","width":"0px","visible":false,"add":""},
+          {"name":"Enabled","caption":"Aktiv","width":"65px","align":"center","add":true,"edit":{"type":"CheckBox"}},
+          {"name":"Name","caption":"Name","width":"auto","add":""},
+          {"name":"Provider","caption":"Typ","width":"75px","add":""},
+          {"name":"Address","caption":"Adresse","width":"220px","add":""},
+          {"name":"Connection","caption":"Zugang","width":"145px","add":""}
+        ],
+        "values":[],
+        "form":"return json_decode(MUSIKZENTRALE_ServerRowForm($id, (string) ($MusicServerList['Ident'] ?? '')), true);",
+        "onEdit":"echo MUSIKZENTRALE_EditServerRow($id, (string) $MusicServerList['Ident'], (bool) $MusicServerList['Enabled'], json_encode([$MusicServerList['EditServerAddress'] ?? null, $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']));",
+        "onAdd":"echo MUSIKZENTRALE_AddServerRow($id, (string) ($MusicServerList['EditServerProvider'] ?? 'lms'), json_encode([$MusicServerList['EditServerAddress'] ?? '', $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']));",
+        "onDelete":"echo MUSIKZENTRALE_DeleteMusicServer($id, (string) $MusicServerList['Ident']);"}
     ]},
     {"type":"ExpansionPanel","caption":"Player","items":[
-      {"type":"RowLayout","name":"MusicPlayerList","items":[]},
-      {"type":"ValidationTextBox","name":"PlayerIp","caption":"Sonos- oder Bose-IPv4-Adresse (optional)"},
-      {"type":"Button","caption":"Player an dieser Adresse suchen","onClick":"echo MUSIKZENTRALE_AddPlayer($id, $PlayerIp);"}
+      {"type":"List","name":"MusicPlayerList","caption":"","rowCount":6,"add":true,
+        "columns":[
+          {"name":"Ident","caption":"","width":"0px","visible":false,"add":""},
+          {"name":"Enabled","caption":"Aktiv","width":"65px","align":"center","add":true,"edit":{"type":"CheckBox"}},
+          {"name":"Name","caption":"Name","width":"auto","add":""},
+          {"name":"Provider","caption":"Typ","width":"75px","add":""},
+          {"name":"Address","caption":"Adresse / LMS-Server","width":"220px","add":""}
+        ],
+        "values":[],
+        "form":"return json_decode(MUSIKZENTRALE_PlayerRowForm($id, (string) ($MusicPlayerList['Ident'] ?? '')), true);",
+        "onEdit":"echo MUSIKZENTRALE_EditPlayerRow($id, (string) $MusicPlayerList['Ident'], (bool) $MusicPlayerList['Enabled'], json_encode([$MusicPlayerList['EditPlayerName'] ?? null, $MusicPlayerList['EditPlayerAddress'] ?? null]));",
+        "onAdd":"echo MUSIKZENTRALE_AddPlayer($id, (string) ($MusicPlayerList['EditPlayerAddress'] ?? ''));"}
     ]},
     {"type":"ExpansionPanel","caption":"Standards für neue ESP-Lautsprecher","items":[
       {"type":"Label","caption":"Neue ESPs übernehmen diese Einstellungen bei der ersten Kopplung. Gerätename und Raum bleiben individuell."},

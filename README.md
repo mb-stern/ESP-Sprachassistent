@@ -22,13 +22,13 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.30 aktualisieren.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.31 aktualisieren.
 
 ### Musikzentrale
 
 1. Im Objektbaum einmal die Instanz **Musikzentrale** anlegen.
-2. **Im lokalen Netz suchen** wählen. Erreichbare Plex- und LMS-Server ohne zusätzliche Zugangsdaten sowie erkannte Sonos-, LMS- und Bose-SoundTouch-Player werden automatisch aktiviert. Unter **Musikserver** und **Player** kannst du sie einzeln ein- und ausschalten. Die offene Kachel wird direkt aktualisiert.
-3. Server, die Zugangsdaten benötigen, unter **Musikserver** auswählen und mit **Speichern und Verbindung prüfen** einrichten. Dort lassen sich bestehende Zugänge bearbeiten und löschen. Bei Bedarf eine lokale Serveradresse oder die IPv4-Adresse eines Sonos- oder Bose-Players von Hand eintragen. Radio Browser ist bereits als Quelle verfügbar.
+2. **Im lokalen Netz suchen** wählen. Erreichbare Plex- und LMS-Server ohne zusätzliche Zugangsdaten sowie erkannte Sonos-, LMS- und Bose-SoundTouch-Player werden automatisch aktiviert. In den Listen **Musikserver** und **Player** wirkt die Checkbox **Aktiv** sofort. Die offene Kachel wird direkt aktualisiert.
+3. Mit dem Stift in der Zeile den jeweiligen Server oder Player bearbeiten. Beim Speichern eines Servers wird die Verbindung geprüft. Gespeicherte Serverzugänge lassen sich in ihrer Zeile löschen. Über **+** einen Server oder einen Sonos- oder Bose-Player von Hand hinzufügen. Radio Browser ist bereits als Quelle verfügbar.
 4. In der Visualisierung die **Musikzentrale** öffnen und gewünschte Quellen und Ausgaben wählen. Bei Symcon-Kacheln, die du früher manuell platziert hast, kannst du die neue Instanz als Kachel auswählen.
 
 Die Musikzentrale sucht und steuert direkt vom Symcon-Server aus. Für diese Funktionen kann der ESP ausgeschaltet bleiben. Der ausgewählte Player muss den Audiostream im Netzwerk erreichen können. Bei geschütztem LMS dient ein Player desselben Servers als Ausgabe. Bose SoundTouch verwendet eine direkte HTTP-Quelle und wird einzeln angesteuert. Sonos und LMS unterstützen ihre jeweiligen Gruppen. Bei Plex enthalten direkte Dateilinks zum ausgewählten Player den Plex-Token. Die Kachel selbst erhält weder Dateilinks noch Zugangsdaten.
