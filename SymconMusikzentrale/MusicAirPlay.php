@@ -8,7 +8,7 @@ use RuntimeException;
 final class MusicAirPlay
 {
     private const SETUP_LOCK = 'SymconMusicAirPlaySetup';
-    private const SENDER_PROTOCOL = 6;
+    private const SENDER_PROTOCOL = 7;
     public const SETUP_SECONDS = 240;
 
     public function __construct(private MusicNetwork $network, private int $instance, private string $python)

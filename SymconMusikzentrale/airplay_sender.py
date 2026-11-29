@@ -32,7 +32,7 @@ from yarl import URL
 
 
 ARTWORK_LIMIT = 512 * 1024
-SENDER_PROTOCOL = 6
+SENDER_PROTOCOL = 7
 SONOS_TIMING = ContextVar('sonos_timing', default=None)
 TRACK_OFFSET = ContextVar('track_offset', default=0)
 TRACK_PROGRESS = ContextVar('track_progress', default=None)
@@ -41,6 +41,10 @@ TRACK_PROGRESS = ContextVar('track_progress', default=None)
 @dataclass
 class TrackProgress:
     seconds: float = 0.0
+
+
+class AirPlaySetupTimeout(TimeoutError):
+    pass
 
 
 class AirPlayStorage(FileStorage):
@@ -91,7 +95,18 @@ class SonosRtspSession(RtspSession):
         if sockets is not None and isinstance(body, dict) and body.get('streams'):
             # Sonos can acknowledge raw PCM but render silence. Negotiate ALAC stereo instead.
             body = {**body, 'streams': [{**stream, 'audioFormat': 0x40000, 'ct': 2} for stream in body['streams']]}
-        response = await super().setup(headers=headers, body=body)
+        try:
+            response = await super().setup(headers=headers, body=body)
+        except TimeoutError as error:
+            if isinstance(body, dict) and 'streams' in body:
+                stage = 'AirPlay 2 · Audiokanal ohne Antwort. Das Sitzungs-SETUP wurde bestätigt.'
+            elif isinstance(body, dict) and 'timingPort' in body:
+                stage = 'AirPlay 2 · Sitzungs-SETUP ohne Antwort nach der Authentifizierung.'
+            elif headers and 'Transport' in headers:
+                stage = 'AirPlay 1 · Audio-SETUP ohne Antwort nach ANNOUNCE.'
+            else:
+                stage = 'AirPlay · SETUP ohne Antwort.'
+            raise AirPlaySetupTimeout(stage) from error
         if sockets is not None and isinstance(body, dict) and 'timingPort' in body:
             transport = sockets.get(body['timingPort'])
             peer_port = decode_bplist_from_body(response).get('timingPort')
@@ -313,6 +328,8 @@ class AirPlaySender:
                     self.volume = await self.current_sonos_volume()
         except asyncio.CancelledError:
             raise
+        except AirPlaySetupTimeout as error:
+            self.failure = str(error)
         except TimeoutError as error:
             self.failure = ('Der AirPlay-Empfänger antwortet nicht beim Einrichten des Audiostreams.'
                             if str(error).startswith('no response to SETUP ')
