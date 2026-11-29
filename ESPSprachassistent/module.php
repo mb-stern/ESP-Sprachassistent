@@ -23,7 +23,6 @@ class ESPSprachassistent extends IPSModule
         $this->RegisterPropertyString('WebPassword', '');
         $this->RegisterPropertyString('SymconAddress', '');
         $this->RegisterPropertyBoolean('PreferredMusicTile', false);
-        $this->RegisterPropertyBoolean('DeviceTile', false);
         $this->RegisterPropertyBoolean('DiscoveryRequiresPairing', false);
         $this->RegisterAttributeString('LinkDevice', '');
         $this->RegisterAttributeString('LinkToken', '');
@@ -85,7 +84,7 @@ class ESPSprachassistent extends IPSModule
                 continue;
             }
             $requiresPairing = $own ? $this->ReadPropertyBoolean('DiscoveryRequiresPairing') : @IPS_GetProperty($id, 'DiscoveryRequiresPairing');
-            if ($requiresPairing && !($own ? $this->HasConfirmedPairing() :
+            if ($requiresPairing || ($own ? $this->HasConfirmedPairing() :
                 (function_exists('ESPVOICE_HasConfirmedPairing') && @ESPVOICE_HasConfirmedPairing($id)))) {
                 continue;
             }
@@ -112,7 +111,8 @@ class ESPSprachassistent extends IPSModule
             $this->GetBuffer('PairingAttempt') !== $this->PairingKey()) {
             $this->PairDevice();
         }
-        $type = ($this->GetBuffer('SpeechOnlyFirmware') !== '1' && $this->MusicTileOwner() === $this->InstanceID) || $this->ShowDeviceTile()
+        $type = $this->HasConfirmedPairing() ||
+            ($this->GetBuffer('SpeechOnlyFirmware') !== '1' && $this->MusicTileOwner() === $this->InstanceID)
             ? (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1)
             : 0;
         if ($this->GetBuffer('MusicTileType') !== (string) $type) {
@@ -147,9 +147,11 @@ class ESPSprachassistent extends IPSModule
 
     public function GetVisualizationTile(): string
     {
-        if ($this->GetBuffer('SpeechOnlyFirmware') !== '1' && $this->MusicTileOwner() === $this->InstanceID)
-            return file_get_contents(__DIR__ . '/tile.html');
-        if (!$this->ShowDeviceTile()) return '';
+        if (!$this->HasConfirmedPairing()) {
+            return $this->GetBuffer('SpeechOnlyFirmware') !== '1' && $this->MusicTileOwner() === $this->InstanceID
+                ? file_get_contents(__DIR__ . '/tile.html')
+                : '';
+        }
         $name = htmlspecialchars($this->DeviceTileName(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         return str_replace('[[ESP_DEVICE_NAME]]', $name, file_get_contents(__DIR__ . '/device-tile.html'));
     }
@@ -158,11 +160,6 @@ class ESPSprachassistent extends IPSModule
     {
         return trim((string) ($status['symcon']['device_name'] ?? '')) ?:
             (trim(IPS_GetName($this->InstanceID)) ?: 'ESP-Lautsprecher');
-    }
-
-    private function ShowDeviceTile(): bool
-    {
-        return $this->HasConfirmedPairing() && $this->ReadPropertyBoolean('DeviceTile');
     }
 
     public function ReceiveSpeechTargets(string $revision, string $json): void
@@ -1241,7 +1238,7 @@ class ESPSprachassistent extends IPSModule
 
     private function DeviceRequest(array $request): array
     {
-        if (!$this->ShowDeviceTile()) throw new RuntimeException('Die Gerätekachel ist nicht aktiviert.');
+        if (!$this->HasConfirmedPairing()) throw new RuntimeException('Bitte den ESP zuerst koppeln.');
         $status = $this->PairedStatus();
         $user = function_exists('IPS_GetLoggedInUser') ? IPS_GetLoggedInUser() : '';
         $admin = is_string($user) && $user !== '' && $user !== '@unknown' &&
