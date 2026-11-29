@@ -186,8 +186,9 @@ const covers = new Map(), coverRetry = new Map();
 let coverLoading = false, cardBusy = 0, sliderEditingUntil = 0, outputSignature = '';
 let playbackRevision = 0, playbackRefreshPending = false, preferredCover = '';
 let playbackPollPending = false, retryPlaybackPollAt = 0;
+let statePollPending = false;
 const musicPointers = new Set();
-let touchDeadline = 0, touchRelease = 0, waitingState = null;
+let touchDeadline = 0, touchRelease = 0, pointerReleaseDelay = 0, waitingState = null;
 let playbackDetail = null;
 let selectedResult = null;
 const outputLabels = {playing: 'Spielt', buffering: 'Lädt', paused: 'Pausiert',
@@ -202,9 +203,9 @@ function touchInProgress() {
 }
 
 document.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
     if (!event.target.closest?.('button, input, label, select, summary')) return;
     musicPointers.add(event.pointerId);
+    pointerReleaseDelay = event.pointerType === 'mouse' ? 0 : 140;
     clearTimeout(touchDeadline);
     touchDeadline = setTimeout(releaseMusicPointers, 2500);
 }, true);
@@ -226,7 +227,7 @@ function releaseMusicPointers() {
         } else if (state) {
             renderOutputs(state.outputs);
         }
-    }, 140);
+    }, pointerReleaseDelay);
 }
 function finishMusicPointer(event) {
     if (musicPointers.delete(event.pointerId) && !musicPointers.size) releaseMusicPointers();
@@ -454,6 +455,7 @@ async function editPlaybackGroup(control, action, fields, revert = () => {}) {
         return;
     }
     const revision = ++playbackRevision;
+    playbackRefreshPending = false;
     cardBusy++;
     control.disabled = true;
     let outputs;
@@ -467,13 +469,7 @@ async function editPlaybackGroup(control, action, fields, revert = () => {}) {
         control.disabled = false;
         cardBusy--;
         outputSignature = '';
-        if (revision === playbackRevision && state && Array.isArray(outputs)) {
-            state.outputs = outputs;
-            renderOutputs(outputs);
-            void loadCover();
-        } else if (revision === playbackRevision) {
-            pollPlayback();
-        }
+        if (!applyPlaybackReply(outputs, revision) && revision === playbackRevision) void pollCurrentPlayback();
     }
 }
 
@@ -649,11 +645,11 @@ function renderOutputs(outputs, force = false) {
 }
 
 async function loadCover(confirmedPlayback = false) {
-    if (coverLoading || cardBusy || (playbackRefreshPending && !confirmedPlayback) ||
+    if (coverLoading || cardBusy || touchInProgress() || (playbackRefreshPending && !confirmedPlayback) ||
         !state || state.voice_active || document.hidden) return;
     const candidates = state.outputs.filter(item => (!playbackDetail || playbackDetail.targetId === item.target_id)
         && item.status_known && ['playing', 'paused'].includes(item.state)
-        && typeof item.cover === 'string' && /^\/art\/[a-f0-9]{32}$/.test(item.cover)
+        && typeof item.cover === 'string' && /^(?:[a-f0-9]{64}|\/art\/[a-f0-9]{32})$/.test(item.cover)
         && !covers.has(item.cover) && (coverRetry.get(item.cover) || 0) < Date.now());
     const wanted = candidates.find(item => item.target_id === preferredCover) || candidates[0];
     if (!wanted) return;
@@ -686,8 +682,8 @@ async function refreshPlayback(previous, revision, expectAlbum = !!previous.albu
     const before = media(previous);
     const deadline = Date.now() + 3000;
     try {
-        for (const delay of [250, 500, 900]) {
-            await new Promise(resolve => setTimeout(resolve, delay));
+        for (const delay of [0, 300, 750]) {
+            if (delay) await new Promise(resolve => setTimeout(resolve, delay));
             if (revision !== playbackRevision || !state || document.hidden || Date.now() > deadline) return;
             let reply;
             try {
@@ -698,19 +694,28 @@ async function refreshPlayback(previous, revision, expectAlbum = !!previous.albu
             if (revision !== playbackRevision || !state) return;
             const item = reply?.outputs?.find(row => row.target_id === previous.target_id);
             if (!item?.status_known || item.stale === true ||
-                (item.state === previous.state && media(item) === before) ||
-                item.state === 'buffering') continue;
+                (item.state === previous.state && media(item) === before)) continue;
             const position = state.outputs.findIndex(row => row.target_id === item.target_id);
             if (position < 0) state.outputs.push(item);
             else state.outputs[position] = item;
             preferredCover = item.target_id;
             renderOutputs(state.outputs);
+            if (item.state === 'buffering') continue;
             setTimeout(() => loadCover(true), 0);
             if (!isOngoing(item) || (item.cover && (!expectAlbum || item.album))) return;
         }
     } finally {
         if (revision === playbackRevision) playbackRefreshPending = false;
     }
+}
+
+function applyPlaybackReply(outputs, revision) {
+    if (!state || revision !== playbackRevision || !Array.isArray(outputs)) return false;
+    state.outputs = outputs;
+    if (waitingState?.revision === revision) waitingState.next.outputs = outputs;
+    renderOutputs(outputs);
+    void loadCover();
+    return true;
 }
 
 function appendRoomControls(card, item, {showVolume = true, showTransport = true, transportDisabled = false, expected} = {}) {
@@ -734,11 +739,16 @@ function appendRoomControls(card, item, {showVolume = true, showTransport = true
             slider.addEventListener(event, () => { sliderEditingUntil = 0; });
         }
         slider.addEventListener('change', async () => {
+            const revision = ++playbackRevision;
+            playbackRefreshPending = false;
             cardBusy++;
             slider.disabled = true;
+            let outputs;
             try {
                 const reply = await send('volume', {target_id: item.target_id, volume: Number(slider.value)});
                 confirmed = reply.volume;
+                outputs = reply.outputs;
+                notice('');
             } catch (error) {
                 notice(error.message || 'Lautstärke konnte nicht geändert werden.');
             } finally {
@@ -748,6 +758,7 @@ function appendRoomControls(card, item, {showVolume = true, showTransport = true
                 cardBusy--;
                 sliderEditingUntil = 0;
                 outputSignature = '';
+                if (!applyPlaybackReply(outputs, revision) && revision === playbackRevision) void pollCurrentPlayback();
             }
         });
         row.append('Lautstärke', value, slider);
@@ -775,9 +786,9 @@ function appendRoomControls(card, item, {showVolume = true, showTransport = true
             playbackRefreshPending = false;
             cardBusy++;
             control.disabled = true;
+            let reply;
             try {
-                await send('transport', {target_id: item.target_id, command, grouped: item.grouped === true, legacy: item.card_transport !== true, expected_members: expected});
-                playbackRefreshPending = skip;
+                reply = await send('transport', {target_id: item.target_id, command, grouped: item.grouped === true, legacy: item.card_transport !== true, expected_members: expected});
                 notice('');
             } catch (error) {
                 notice(error.message);
@@ -785,8 +796,18 @@ function appendRoomControls(card, item, {showVolume = true, showTransport = true
                 cardBusy--;
                 control.disabled = false;
                 outputSignature = '';
-                if (playbackRefreshPending) void refreshPlayback(item, revision);
-                else pollPlayback();
+                if (revision !== playbackRevision) return;
+                const applied = applyPlaybackReply(reply?.outputs, revision);
+                if (reply) {
+                    const target = reply.target_id || item.target_id;
+                    const confirmed = reply.outputs?.find(output => output.target_id === target);
+                    if (skip || !applied || !confirmed?.status_known || confirmed.state === item.state) {
+                        playbackRefreshPending = true;
+                        void refreshPlayback({...item, target_id:target}, revision, skip && !!item.album);
+                    }
+                } else {
+                    void pollCurrentPlayback();
+                }
             }
         });
         control.setAttribute('aria-label', label + ' · ' + name);
@@ -823,7 +844,7 @@ async function connect(background = false) {
     const revision = playbackRevision;
     try {
         const next = await send('state');
-        if (revision !== playbackRevision) return;
+        if (revision !== playbackRevision || (background && busy)) return;
         if (background && touchInProgress()) {
             waitingState = {next, revision};
             return;
@@ -841,7 +862,7 @@ async function connect(background = false) {
     }
 }
 
-function play(item, shuffle) {
+function play(item, shuffle, control) {
     run(async () => {
         if (!state.target_ids.length) {
             el('targetPanel').open = true;
@@ -851,12 +872,19 @@ function play(item, shuffle) {
         playbackRefreshPending = false;
         const targetIds = [...state.target_ids];
         const previous = state.outputs.find(row => row.target_id === targetIds[0]) || {target_id: targetIds[0]};
-        const result = await send('play', {id: item.id, kind: item.kind, source_id: item.source_id, shuffle,
-            target_ids: targetIds});
+        if (control) control.disabled = true;
+        let result;
+        try {
+            result = await send('play', {id: item.id, kind: item.kind, source_id: item.source_id, shuffle, target_ids: targetIds});
+        } finally {
+            if (control) control.disabled = false;
+        }
         notice(result.message === 'Wiedergabe angefordert.' ? '' : (result.message || ''));
-        if (item.kind !== 'station' && revision === playbackRevision) {
+        if (revision === playbackRevision) {
             playbackRefreshPending = true;
-            void refreshPlayback(previous, revision, item.kind === 'album' || !!previous.album);
+            const target = result.target_id || previous.target_id;
+            const before = state.outputs.find(row => row.target_id === target) || {...previous, target_id:target};
+            void refreshPlayback(before, revision, item.kind !== 'station' && (item.kind === 'album' || !!before.album));
         }
     }, false);
 }
@@ -997,7 +1025,8 @@ async function loadViews(nextViews) {
     if (view.action === 'browse') {
         const heading = document.createElement('strong');
         heading.textContent = view.title;
-        nav.append(heading, button('Abspielen', () => play(view, false)), button('Zufällig abspielen', () => play(view, true)));
+        nav.append(heading, button('Abspielen', event => play(view, false, event.currentTarget)),
+            button('Zufällig abspielen', event => play(view, true, event.currentTarget)));
     }
     renderResults(view);
     resultNotice(view.page, view.page.results.length > 0);
@@ -1035,11 +1064,11 @@ el('search').addEventListener('submit', event => {
         await loadViews([{action: 'search', query: el('query').value.trim(), kind, source_ids: state.source_ids}]);
     });
 });
-el('playResult').addEventListener('click', () => {
-    if (selectedResult) play(selectedResult, false);
+el('playResult').addEventListener('click', event => {
+    if (selectedResult) play(selectedResult, false, event.currentTarget);
 });
-el('shuffleResult').addEventListener('click', () => {
-    if (selectedResult && canBrowse(selectedResult)) play(selectedResult, true);
+el('shuffleResult').addEventListener('click', event => {
+    if (selectedResult && canBrowse(selectedResult)) play(selectedResult, true, event.currentTarget);
 });
 el('retry').addEventListener('click', () => run(() => connect()));
 el('closePlaybackDetail').addEventListener('click', closePlaybackDetail);
@@ -1049,15 +1078,21 @@ document.addEventListener('keydown', event => {
 const start = () => run(() => connect());
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
 else start();
-function pollPlayback() {
-    if (!document.hidden && !cardBusy && !playbackRefreshPending && !playbackPollPending) {
-        run(() => connect(true), false);
+async function pollPlayback() {
+    if (document.hidden || busy || cardBusy || statePollPending || playbackRefreshPending || playbackPollPending || touchInProgress()) return;
+    statePollPending = true;
+    try {
+        await connect(true);
+    } catch (error) {
+        notice(error.message || 'Musikzentrale nicht erreichbar.');
+    } finally {
+        statePollPending = false;
     }
 }
 
 async function pollCurrentPlayback() {
     if (!state || document.hidden || busy || cardBusy || playbackRefreshPending ||
-        playbackPollPending || Date.now() < retryPlaybackPollAt) return;
+        playbackPollPending || statePollPending || Date.now() < retryPlaybackPollAt) return;
 
     const current = state;
     const revision = playbackRevision;
@@ -1070,10 +1105,7 @@ async function pollCurrentPlayback() {
         }
         if (state !== current || revision !== playbackRevision || !Array.isArray(result.outputs)) return;
 
-        current.outputs = result.outputs;
-        if (waitingState?.revision === revision) waitingState.next.outputs = result.outputs;
-        renderOutputs(current.outputs);
-        void loadCover();
+        applyPlaybackReply(result.outputs, revision);
     } catch {
         retryPlaybackPollAt = Date.now() + 5000;
     } finally {

@@ -161,10 +161,8 @@ final class MusicPlayers
                 'duration' => (float) ($now->time['total'] ?? 0), 'source' => $sourceName,
             ];
         }
-        $transport = $this->net->soap($reader, 'AVTransport', 'GetTransportInfo', ['InstanceID' => 0], 700);
-        $status = self::state(MusicNetwork::node($transport, 'CurrentTransportState'));
-        $volume = $this->net->soap($target, 'RenderingControl', 'GetVolume', ['InstanceID' => 0, 'Channel' => 'Master'], 700);
-        $row = ['state' => $status, 'volume' => self::level(MusicNetwork::node($volume, 'CurrentVolume'))];
+        $status = $this->sonosTransportState($reader);
+        $row = ['state' => $status, 'volume' => $this->readVolume($target, $source)];
         if (!$metadata || !in_array($status, ['playing', 'paused', 'buffering'], true)) return $row;
         $position = $this->net->soap($reader, 'AVTransport', 'GetPositionInfo', ['InstanceID' => 0], 700);
         $uri = MusicNetwork::node($position, 'TrackURI');
@@ -185,6 +183,23 @@ final class MusicPlayers
             'cover_url' => $radio ? '' : MusicNetwork::node($xml, 'albumArtURI'),
             'cover_base' => $reader['url'],
         ];
+    }
+
+    public function sonosTransportState(array $target): string
+    {
+        $reply = $this->net->soap($target, 'AVTransport', 'GetTransportInfo', ['InstanceID' => 0], 700);
+        return self::state(MusicNetwork::node($reply, 'CurrentTransportState'));
+    }
+
+    public function readVolume(array $target, array $source): ?int
+    {
+        if ($target['provider'] === 'lms') return $this->status($target, $source, $target, false)['volume'];
+        if ($target['provider'] === 'bose') {
+            $reply = MusicNetwork::xml($this->net->request($target['url'] . '/volume', null, [], [], 700)['body']);
+            return self::level(MusicNetwork::node($reply, 'actualvolume'));
+        }
+        $reply = $this->net->soap($target, 'RenderingControl', 'GetVolume', ['InstanceID' => 0, 'Channel' => 'Master'], 700);
+        return self::level(MusicNetwork::node($reply, 'CurrentVolume'));
     }
 
     private static function level($volume): ?int

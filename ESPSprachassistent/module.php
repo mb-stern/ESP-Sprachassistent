@@ -1188,7 +1188,9 @@ class ESPSprachassistent extends IPSModule
     {
         if (!$this->ShowDeviceTile()) throw new RuntimeException('Die Gerätekachel ist nicht aktiviert.');
         $status = $this->PairedStatus();
-        $admin = function_exists('IPS_IsAdministrator') && IPS_IsAdministrator();
+        $user = function_exists('IPS_GetLoggedInUser') ? IPS_GetLoggedInUser() : '';
+        $admin = is_string($user) && $user !== '' && $user !== '@unknown' &&
+            function_exists('IPS_IsAdministrator') && IPS_IsAdministrator();
         $message = '';
         $action = $request['action'] ?? '';
         if ($action === 'mark_wake') {
