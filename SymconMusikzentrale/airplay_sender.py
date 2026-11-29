@@ -36,15 +36,20 @@ class AirPlaySender:
         self.last_request = time.monotonic()
         self.lock = asyncio.Lock()
 
-    async def discover(self, host):
+    async def resolve(self, recipient, host):
         address = ipaddress.IPv4Address(host)
         if not address.is_private or address.is_loopback:
             raise ValueError('Die AirPlay-Adresse muss im lokalen Netz liegen.')
+        known = self.receivers.get(recipient)
+        if known is not None and known.address == address:
+            return
         devices = await pyatv.scan(asyncio.get_running_loop(), hosts=[str(address)],
                                   protocol={Protocol.RAOP}, timeout=2)
-        self.receivers = {device.identifier:device for device in devices if device.identifier}
-        return {'outputs':[{'id':key, 'name':device.name, 'address':str(device.address)}
-                           for key, device in self.receivers.items()]}
+        for device in devices:
+            if device.address == address and device.identifier and device.identifier.lower() == recipient.lower():
+                self.receivers[recipient] = device
+                return
+        raise ValueError('AirPlay-Empfänger ist gerade nicht erreichbar. Bei einer neuen Adresse erneut im lokalen Netz suchen.')
 
     async def stop(self):
         task = self.task
@@ -151,20 +156,15 @@ class AirPlaySender:
         if action == 'ping':
             return {'ok':True}
         async with self.lock:
-            if action == 'discover':
-                return await self.discover(data['address'])
             if action == 'play':
                 recipient, tracks = data['recipient'], data['tracks']
-                if recipient not in self.receivers:
-                    await self.discover(data['address'])
-                if recipient not in self.receivers:
-                    raise ValueError('AirPlay-Empfänger erneut suchen.')
                 if not isinstance(tracks, list) or not 1 <= len(tracks) <= 50:
                     raise ValueError('Keine gültigen AirPlay-Titel.')
                 for track in tracks:
                     url = urlsplit(track['url'])
                     if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password:
                         raise ValueError('AirPlay benötigt eine direkte HTTP- oder HTTPS-Audioquelle.')
+                await self.resolve(recipient, data['address'])
                 await self.stop()
                 self.recipient, self.tracks, self.position = recipient, tracks, 0
                 self.source = data.get('source', {})
@@ -172,8 +172,6 @@ class AirPlaySender:
                 self.launch()
                 return {'ok':True}
             if action == 'status':
-                if data['recipient'] not in self.receivers:
-                    await self.discover(data['address'])
                 return await self.status(data['recipient'])
             if data['recipient'] != self.recipient:
                 raise ValueError('Auf diesem AirPlay-Empfänger läuft keine Wiedergabe der Musikzentrale.')
@@ -199,8 +197,6 @@ class AirPlaySender:
             return {'ok':True}
 
     async def status(self, recipient):
-        if recipient not in self.receivers:
-            return {'state':'unavailable'}
         if recipient != self.recipient or self.task is None:
             return {'state':'stopped'}
         if self.task.done():

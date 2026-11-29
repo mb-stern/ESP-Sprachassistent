@@ -13,17 +13,49 @@ final class MusicAirPlay
 
     public function call(string $action, array $data): array
     {
-        $endpoint = $this->endpoint();
-        return $this->request($endpoint, $action, $data, $action === 'discover' ? 4000 : 2200);
-    }
-
-    private function endpoint(): array
-    {
-        if (!is_file($this->python) || !function_exists('IPS_Execute')) {
-            throw new RuntimeException('Für AirPlay den Pfad zur Python-Umgebung der Musikzentrale eintragen.');
-        }
         $directory = rtrim(IPS_GetKernelDir(), '/\\') . DIRECTORY_SEPARATOR . 'data' .
             DIRECTORY_SEPARATOR . 'music-airplay-' . $this->instance;
+        if ($action === 'status') {
+            $endpoint = $this->readEndpoint($directory . DIRECTORY_SEPARATOR . 'sender.json');
+            if ($endpoint !== []) {
+                try {
+                    return $this->request($endpoint, $action, $data, 450);
+                } catch (RuntimeException) {}
+            }
+            return ['state' => 'stopped'];
+        }
+        return $this->request($this->endpoint($directory), $action, $data, 3200);
+    }
+
+    private function python(): string
+    {
+        $windows = PHP_OS_FAMILY === 'Windows';
+        $environment = rtrim(IPS_GetKernelDir(), '/\\') . '/data/airplay-python';
+        $paths = [$this->python, $environment . ($windows ? '/Scripts/python.exe' : '/bin/python')];
+        foreach (explode(PATH_SEPARATOR, (string) getenv('PATH')) as $directory) {
+            $directory = trim($directory, '"');
+            if ($directory !== '' && preg_match('~\A(?:[A-Za-z]:[\\\\/]|/)~', $directory)) {
+                $paths[] = rtrim($directory, '/\\') . ($windows ? '/python.exe' : '/python3');
+            }
+        }
+        if ($windows) {
+            foreach (['ProgramFiles' => '/Python3*/python.exe', 'LOCALAPPDATA' => '/Programs/Python/Python3*/python.exe'] as $key => $suffix) {
+                $root = getenv($key);
+                if ($root) array_push($paths, ...array_reverse(glob($root . $suffix) ?: []));
+            }
+        } else {
+            array_push($paths, '/usr/local/bin/python3', '/usr/bin/python3', '/opt/homebrew/bin/python3');
+        }
+        foreach ($paths as $path) {
+            if (!str_contains(str_replace('\\', '/', strtolower($path)), '/microsoft/windowsapps/') &&
+                is_file($path) && ($windows || is_executable($path))) return $path;
+        }
+        throw new RuntimeException('Auf dem Symcon-Server fehlt Python für die AirPlay-Wiedergabe. Siehe AirPlay in der Moduldokumentation.');
+    }
+
+    private function endpoint(string $directory): array
+    {
+        if (!function_exists('IPS_Execute')) throw new RuntimeException('Der Symcon-Server kann den AirPlay-Sender nicht starten.');
         $ready = $directory . DIRECTORY_SEPARATOR . 'sender.json';
         $guard = 'MusicAirPlay' . $this->instance;
         if (!IPS_SemaphoreEnter($guard, 5000)) throw new RuntimeException('AirPlay-Sender startet gerade.');
@@ -41,7 +73,7 @@ final class MusicAirPlay
                 if (preg_match('/["\x00-\x1f]/', $argument)) throw new RuntimeException('Ungültiger AirPlay-Pfad.');
                 return '"' . $argument . '"';
             }, [__DIR__ . '/airplay_sender.py', $directory]);
-            if (@IPS_Execute($this->python, implode(' ', $command), false, false) === false) {
+            if (@IPS_Execute($this->python(), implode(' ', $command), false, false) === false) {
                 throw new RuntimeException('Die Musikzentrale konnte ihren AirPlay-Sender nicht starten.');
             }
             for ($attempt = 0; $attempt < 30; $attempt++) {
@@ -49,7 +81,7 @@ final class MusicAirPlay
                 $endpoint = $this->readEndpoint($ready);
                 if ($endpoint !== []) return $endpoint;
             }
-            throw new RuntimeException('AirPlay-Sender nicht bereit. Python-Umgebung mit pyatv prüfen.');
+            throw new RuntimeException('AirPlay-Sender nicht bereit. Die Python-Pakete auf dem Symcon-Server prüfen.');
         } finally {
             IPS_SemaphoreLeave($guard);
         }

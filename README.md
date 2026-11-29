@@ -47,13 +47,13 @@ Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstat
 
 Jeder gekoppelte ESP stellt automatisch eine eigene Gerätekachel bereit. In der **Gerätekonfiguration** werden Änderungen direkt übernommen. **Firmware-Update** prüft und installiert reguläre Updates und Testversionen und zeigt den Fortschritt. Verbindungsstatus und Weckwortprüfungen aktualisieren sich automatisch. Als Symcon-Administrator kannst du in der Kachel auch neue Zugangsdaten und optionale Nextcloud-Freigaben eintragen. Zum Bearbeiten werden leere Felder angezeigt.
 
-## AirPlay-Einzeltest
+## AirPlay
 
-Die Musikzentrale kann einen AirPlay-Audioempfänger direkt ansprechen. Sie startet dazu ihren lokalen Sender auf dem Symcon-Server. Die Audio-URLs kommen aus den bereits eingerichteten Musikquellen.
+**Im lokalen Netz suchen** erkennt AirPlay-Audioempfänger per Bonjour. Gefundene Geräte werden in der Playerliste aktiviert und erscheinen in der Musikkachel unter **Ausgabe → AirPlay**. Bereits gespeicherte Namen und Freigaben werden beim erneuten Suchen übernommen. Die Audio-URLs kommen aus den bereits eingerichteten Musikquellen.
 
-Auf dem Symcon-Server braucht es eine Python-Umgebung mit den Paketen aus `SymconMusikzentrale/airplay-requirements.txt`. In derselben Umgebung `python -m pip install -r airplay-requirements.txt` ausführen. In der Musikzentrale unter **AirPlay · Einzeltest** den vollständigen Pfad zu diesem Python und die IPv4-Adresse des Empfängers eintragen und übernehmen. Danach **AirPlay-Empfänger suchen** wählen. In der Musikkachel unter **Ausgabe** das System **AirPlay** und den gefundenen Empfänger wählen.
+Für die Wiedergabe startet die Musikzentrale ihren AirPlay-Sender auf dem Symcon-Server. Sie findet Python im Suchpfad des Symcon-Dienstes oder in der virtuellen Umgebung `data/airplay-python` im Symcon-Verzeichnis. In der gefundenen Umgebung müssen die Pakete aus `SymconMusikzentrale/airplay-requirements.txt` installiert sein (`python -m pip install -r airplay-requirements.txt`).
 
-Der Einzeltest überträgt Musik an einen Empfänger und zeigt die vom Modul gestartete Wiedergabe. Die Kachel bietet Start, Stopp, Titelwechsel und Lautstärke. Der erste Live-Test verwendete einen LMS-MP3-Titel auf Sonos Büro. Mehrraum-Wiedergabe und die Statusabfrage fremder Apple-TV-Apps sind spätere Ausbaustufen.
+Pro Wiedergabe lässt sich ein AirPlay-Empfänger wählen. Die Kachel bietet Start, Stopp, Titelwechsel und Lautstärke für die von der Musikzentrale gestartete Wiedergabe. Manche Empfänger verlangen vor der ersten Wiedergabe eine Kopplung. Der erste Live-Test verwendete einen LMS-MP3-Titel auf Sonos Büro.
 
 Bei Musik aus LMS und Plex sendet die Musikzentrale das Albumcover aus der Musikkachel als JPEG an AirPlay-Empfänger, die Cover-Metadaten unterstützen. Fehlt das Bild oder antwortet der Musikserver beim Bildabruf zu spät, läuft der Titel ohne Cover.
 

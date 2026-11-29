@@ -212,6 +212,42 @@ class MusicNetwork
         }
     }
 
+    public function discoverAirPlay(): array
+    {
+        if (!function_exists('ZC_QueryServiceTypeEx') || !function_exists('ZC_QueryServiceEx')) return [];
+        $dns = IPS_GetInstanceListByModuleID('{780B2D48-916C-4D59-AD35-5A429B2355A5}')[0] ?? 0;
+        if ($dns === 0) return [];
+        $type = '_raop._tcp';
+        $found = [];
+        $services = @ZC_QueryServiceTypeEx($dns, $type, 'local.', 1700) ?: [];
+        $deadline = microtime(true) + 5;
+        foreach ($services as $service) {
+            if (microtime(true) >= $deadline || count($found) >= 32) break;
+            $name = $service['Name'] ?? '';
+            if (!is_string($name) || $name === '' || strlen($name) > 255) continue;
+            $parts = explode('@', $name, 2);
+            $rows = @ZC_QueryServiceEx($dns, $name, $type, 'local.', 550) ?: [];
+            foreach ($rows as $row) {
+                if ((int) ($row['Port'] ?? 0) < 1) continue;
+                $uid = $parts[0];
+                $label = $parts[1] ?? $name;
+                if (count($parts) === 1) {
+                    $uid = '';
+                    foreach ($row['TXTRecords'] ?? [] as $record) {
+                        if (is_string($record) && str_starts_with($record, 'pk=')) $uid = substr($record, 3);
+                    }
+                }
+                if (!preg_match('/\A[0-9a-f:]{12,64}\z/i', $uid)) continue;
+                foreach ($row['IPv4'] ?? [] as $address) {
+                    if (!is_string($address) || !self::isLocalIp($address)) continue;
+                    $found[strtolower($uid)] = ['uid' => $uid, 'url' => $address, 'name' => trim($label)];
+                    break 2;
+                }
+            }
+        }
+        return array_values($found);
+    }
+
     public static function advertisement(string $packet, string $peer): array
     {
         if (!self::isLocalIp($peer)) return [];

@@ -24,7 +24,6 @@ class SymconMusikzentrale extends IPSModule
     {
         parent::Create();
         $this->RegisterPropertyString('AirPlayPython', '');
-        $this->RegisterPropertyString('AirPlayAddress', '');
         foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SonosSatellites'] as $attribute) {
             $this->RegisterAttributeString($attribute, '{}');
         }
@@ -70,55 +69,13 @@ class SymconMusikzentrale extends IPSModule
 
     private function Players(): array
     {
-        $players = array_diff_key($this->Attribute('Players'), $this->Attribute('SonosSatellites'));
-        $address = trim($this->ReadPropertyString('AirPlayAddress'));
-        return array_filter($players, fn ($row) => $row['provider'] !== 'airplay' ||
-            ($row['url'] === $address && trim($this->ReadPropertyString('AirPlayPython')) !== ''));
+        return array_diff_key($this->Attribute('Players'), $this->Attribute('SonosSatellites'));
     }
 
     protected function AirPlay(string $action, array $data): array
     {
-        if ($action === 'status' && (int) $this->GetBuffer('AirPlayRetryAfter') > time()) {
-            return ['state' => 'unavailable'];
-        }
-        try {
-            $result = (new MusicAirPlay($this->Network(), $this->InstanceID,
-                trim($this->ReadPropertyString('AirPlayPython'))))->call($action, $data);
-            $this->SetBuffer('AirPlayRetryAfter', '');
-            return $result;
-        } catch (RuntimeException $error) {
-            if ($action === 'status') $this->SetBuffer('AirPlayRetryAfter', (string) (time() + 12));
-            throw $error;
-        }
-    }
-
-    public function DiscoverAirPlay(): string
-    {
-        try {
-            $address = trim($this->ReadPropertyString('AirPlayAddress'));
-            if (!MusicNetwork::isLocalIp($address)) throw new RuntimeException('Lokale IPv4-Adresse des AirPlay-Empfängers eintragen.');
-            $reply = $this->AirPlay('discover', ['address' => $address]);
-            $players = $this->Attribute('Players');
-            $found = 0;
-            foreach ($reply['outputs'] ?? [] as $output) {
-                if (($output['address'] ?? '') !== $address || !is_string($output['id'] ?? null) ||
-                    !is_string($output['name'] ?? null)) continue;
-                $id = MusicPlayers::id('airplay', $output['id']);
-                $this->RememberPlayer($players, ['id' => $id, 'provider' => 'airplay',
-                    'uid' => $output['id'], 'url' => $address, 'name' => $output['name']]);
-                $this->QueuePlaybackRefresh($id);
-                $found++;
-            }
-            if ($found === 0) return 'An dieser Adresse wurde kein AirPlay-Audioempfänger gefunden.';
-            $players = array_filter($players, static fn ($row) =>
-                $row['provider'] !== 'airplay' || $row['url'] !== $address || $row['id'] === $id);
-            $this->Store('Players', $players);
-            $this->RefreshMusicLists();
-            $this->PublishMusicConfiguration();
-            return 'AirPlay-Empfänger gefunden.';
-        } catch (RuntimeException $error) {
-            return $error->getMessage();
-        }
+        return (new MusicAirPlay($this->Network(), $this->InstanceID,
+            trim($this->ReadPropertyString('AirPlayPython'))))->call($action, $data);
     }
 
     private function AirPlayTarget(array $target, string $action, array $data = []): array
@@ -174,7 +131,13 @@ class SymconMusikzentrale extends IPSModule
         try {
             $network = $this->Network();
             $api = new MusicPlayers($network);
-            $candidates = $network->discover();
+            $airPlay = $network->discoverAirPlay();
+            try {
+                $candidates = $network->discover();
+            } catch (RuntimeException $error) {
+                if ($airPlay === []) throw $error;
+                $candidates = [];
+            }
             $players = $this->Attribute('Players');
             $sources = [];
             $networks = [];
@@ -235,6 +198,10 @@ class SymconMusikzentrale extends IPSModule
                     foreach ($api->discoverLms($server) as $target) $this->RememberPlayer($players, $target);
                 } catch (RuntimeException) {}
             }
+            foreach ($airPlay as $receiver) {
+                $this->RememberPlayer($players, ['id' => MusicPlayers::id('airplay', $receiver['uid']),
+                    'provider' => 'airplay'] + $receiver);
+            }
             $this->StoreBuffer('DiscoveredSources', $sources);
             $this->Store('Sources', $saved);
             $this->Store('Players', $players);
@@ -242,7 +209,8 @@ class SymconMusikzentrale extends IPSModule
             $this->SonosGroups($players);
             $this->PublishMusicConfiguration();
             $this->ReloadForm();
-            return sprintf('%d Musikserver gefunden. %d Player in der Liste.', count($sources), count($this->Players()));
+            return sprintf('%d Musikserver und %d AirPlay-Empfänger gefunden. %d Player in der Liste.',
+                count($sources), count($airPlay), count($this->Players()));
         } catch (RuntimeException $error) {
             return $error->getMessage();
         }
