@@ -110,10 +110,13 @@ class ESPSprachassistentDiscovery extends IPSModule
             $row = $device;
             $row['id'] = count($values) + 1;
             $row['instanceID'] = $ids[$id] ?? $addresses[$device['ip']] ?? 0;
+            $row['setupState'] = $row['instanceID'] === 0 ? 'Gefunden' :
+                ((function_exists('ESPVOICE_HasConfirmedPairing') && @ESPVOICE_HasConfirmedPairing($row['instanceID']))
+                    ? 'Gekoppelt' : 'Angelegt · Kopplung ausstehend');
             $row['create'] = [
                 'moduleID' => self::DEVICE_MODULE,
                 'name' => $device['name'],
-                'configuration' => ['Address' => 'http://' . $device['ip'], 'DeviceID' => $id]
+                'configuration' => ['Address' => 'http://' . $device['ip'], 'DeviceID' => $id, 'DiscoveryRequiresPairing' => true]
             ];
             $values[] = $row;
         }

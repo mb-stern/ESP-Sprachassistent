@@ -178,6 +178,7 @@ class SymconMusikzentrale extends IPSModule
             $all[$id] = $source;
             $this->Store('Sources', $all);
             $this->Store('Players', $players);
+            $this->PublishMusicConfiguration();
             $this->ReloadForm();
             return 'Musikserver gespeichert und Verbindung geprüft.';
         } catch (RuntimeException $error) {
@@ -193,6 +194,7 @@ class SymconMusikzentrale extends IPSModule
         $players = array_filter($this->Attribute('Players'), static fn ($target) => ($target['source_id'] ?? '') !== $id);
         $this->Store('Sources', $sources);
         $this->Store('Players', $players);
+        $this->PublishMusicConfiguration();
         $this->ReloadForm();
         return 'Musikserver und seine zugehörigen Player entfernt.';
     }
@@ -217,7 +219,14 @@ class SymconMusikzentrale extends IPSModule
         $targets = $this->Attribute('Players');
         if (!isset($targets[$id])) return 'Bitte einen Player wählen.';
         $targets[$id]['allowed'] = $allowed;
+        if ($allowed) {
+            $status = $this->ReadPlayer($targets[$id], $targets);
+            if (!($status['status_known'] ?? false)) {
+                return 'Der Player ist momentan nicht erreichbar. Die Freigabe wurde nicht bestätigt.';
+            }
+        }
         $this->Store('Players', $targets);
+        $this->PublishMusicConfiguration();
         $this->ReloadForm();
         return $allowed ? 'Player freigegeben.' : 'Player ausgeblendet.';
     }
@@ -239,7 +248,7 @@ class SymconMusikzentrale extends IPSModule
         }
         $players = array_map(
             static fn ($player) => ['id' => $player['id'], 'name' => $player['name'] . ' · ' .
-                strtoupper($player['provider']) . ($player['allowed'] ? ' · freigegeben' : '')],
+                strtoupper($player['provider']) . ($player['allowed'] ? ' · freigegeben' : ' · Freigabe ausstehend')],
             $this->Attribute('Players')
         );
         $form['actions'][1]['items'][0]['options'] = self::Choices($found);
@@ -584,6 +593,14 @@ class SymconMusikzentrale extends IPSModule
             ], $permitted)),
             'outputs' => $this->Outputs($targets),
         ];
+    }
+
+    private function PublishMusicConfiguration(): void
+    {
+        $this->UpdateVisualizationValue(json_encode([
+            'event' => 'music_configuration_changed',
+            'state' => $this->State($this->Sources(), $this->Attribute('Players')),
+        ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     private static function Text($value, int $limit = 384): string

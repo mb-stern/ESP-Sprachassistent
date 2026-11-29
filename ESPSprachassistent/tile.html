@@ -222,7 +222,7 @@ function releaseMusicPointers() {
         const waiting = waitingState;
         waitingState = null;
         if (waiting && waiting.revision === playbackRevision && !cardBusy) {
-            applyConnectionState(waiting.next, true);
+            applyConnectionState(waiting.next, true, waiting.configurationChanged);
         } else if (state) {
             renderOutputs(state.outputs);
         }
@@ -243,6 +243,19 @@ function handleMessage(message) {
         } catch {
             return;
         }
+    }
+    if (message?.event === 'music_configuration_changed') {
+        const revision = ++playbackRevision;
+        playbackRefreshPending = false;
+        if (!message.state) {
+            void connect(true).catch(() => {});
+        } else if (touchInProgress()) {
+            waitingState = {next: message.state, revision, configurationChanged: true};
+        } else {
+            waitingState = null;
+            applyConnectionState(message.state, true, true);
+        }
+        return;
     }
     const reply = message && pending.get(message.request_id);
     if (!reply) return;
@@ -324,7 +337,7 @@ function systemFor(target) {
     return target.provider;
 }
 
-function renderTargets() {
+function renderTargets(system = '', selected = null) {
     const systems = new Map();
     for (const target of state.targets) {
         const key = systemFor(target);
@@ -335,12 +348,14 @@ function renderTargets() {
     }
     el('system').replaceChildren(...[...systems].map(([id, label]) => new Option(label, id)));
     const last = state.targets.find(target => state.target_ids.includes(target.id));
-    if (last) el('system').value = systemFor(last);
-    drawTargetChoices();
+    if (systems.has(system)) el('system').value = system;
+    else if (last) el('system').value = systemFor(last);
+    drawTargetChoices(selected);
 }
 
-function drawTargetChoices() {
-    choices(el('targets'), state.targets.filter(target => systemFor(target) === el('system').value), state.target_ids);
+function drawTargetChoices(selected) {
+    choices(el('targets'), state.targets.filter(target => systemFor(target) === el('system').value),
+        Array.isArray(selected) ? selected : state.target_ids);
 }
 
 function selectionLabel(rows, selected) {
@@ -778,9 +793,17 @@ function appendRoomControls(card, item, {showVolume = true, showTransport = true
     if (group.childElementCount) card.append(group);
 }
 
-function applyConnectionState(next, background) {
+function applyConnectionState(next, background, configurationChanged = false) {
     const before = state?.enabled;
+    const sourceDraft = configurationChanged && state && el('sourcePanel').open ? checked('sources') : null;
+    const targetDraft = configurationChanged && state && el('targetPanel').open ? checked('targets') : null;
+    const system = el('system').value;
     renderState(next);
+    if (sourceDraft !== null) {
+        sourceBase = [...state.source_ids];
+        choices(el('sources'), state.sources, sourceDraft);
+    }
+    if (targetDraft !== null) renderTargets(system, targetDraft);
     if (!background || before !== state.enabled) {
         notice(state.enabled ? '' : 'Für die Musiksuche Musik im ESP-Webinterface aktivieren.');
     }
@@ -790,7 +813,7 @@ async function connect(background = false) {
     const revision = playbackRevision;
     try {
         const next = await send('state');
-        if (background && revision !== playbackRevision) return;
+        if (revision !== playbackRevision) return;
         if (background && touchInProgress()) {
             waitingState = {next, revision};
             return;

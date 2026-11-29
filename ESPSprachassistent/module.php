@@ -22,6 +22,7 @@ class ESPSprachassistent extends IPSModule
         $this->RegisterPropertyString('SymconAddress', '');
         $this->RegisterPropertyBoolean('PreferredMusicTile', false);
         $this->RegisterPropertyBoolean('UseSharedDefaults', true);
+        $this->RegisterPropertyBoolean('DiscoveryRequiresPairing', false);
         $this->RegisterAttributeString('LinkDevice', '');
         $this->RegisterAttributeString('LinkToken', '');
         $this->RegisterAttributeInteger('LinkSeen', 0);
@@ -81,6 +82,11 @@ class ESPSprachassistent extends IPSModule
             if (trim((string) $address) === '') {
                 continue;
             }
+            $requiresPairing = $own ? $this->ReadPropertyBoolean('DiscoveryRequiresPairing') : @IPS_GetProperty($id, 'DiscoveryRequiresPairing');
+            if ($requiresPairing && !($own ? $this->HasConfirmedPairing() :
+                (function_exists('ESPVOICE_HasConfirmedPairing') && @ESPVOICE_HasConfirmedPairing($id)))) {
+                continue;
+            }
             $preferred = $own ? $this->ReadPropertyBoolean('PreferredMusicTile') : @IPS_GetProperty($id, 'PreferredMusicTile');
             if ($preferred) {
                 return $id;
@@ -105,6 +111,14 @@ class ESPSprachassistent extends IPSModule
         if ($this->GetBuffer('MusicTileType') !== (string) $type) {
             $this->SetVisualizationType($type);
             $this->SetBuffer('MusicTileType', (string) $type);
+        }
+        if ($this->GetBuffer('PairingRefresh') === '1') {
+            $this->SetBuffer('PairingRefresh', '');
+            $this->SetTimerInterval('MusicTile', 5000);
+            $this->ReloadForm();
+            if ($type !== 0) {
+                $this->UpdateVisualizationValue(json_encode(['event' => 'music_configuration_changed'], JSON_THROW_ON_ERROR));
+            }
         }
     }
 
@@ -205,8 +219,10 @@ class ESPSprachassistent extends IPSModule
     {
         try {
             $status = $this->DeviceStatus();
-            if (!($status['web_password_set'] ?? false) && !($status['symcon_link']['physical_confirmation'] ?? false)) {
-                throw new RuntimeException('Die Kopplung ohne Web-Passwort benötigt Beta 0.50.80 oder neuer.');
+            $link = $status['symcon_link'];
+            if (!($status['web_password_set'] ?? false) && !($link['passwordless'] ?? false) &&
+                !($link['physical_confirmation'] ?? false)) {
+                throw new RuntimeException('Die Kopplung ohne Web-Passwort benötigt Beta 0.50.81.');
             }
             $device = $status['symcon_link']['device_id'];
             $url = $this->LinkUrl();
@@ -220,9 +236,9 @@ class ESPSprachassistent extends IPSModule
             $this->WriteAttributeInteger('LinkSeen', 0);
             $result = $this->Api('/api/symcon-link', ['url' => $url, 'token' => $token, 'device_id' => $device], 5);
             if ($result['awaiting_confirmation'] ?? false) {
-                return 'Innerhalb einer Minute kurz die BOOT-Taste am ESP drücken. Danach «Kopplung prüfen» wählen.';
+                return 'Mit Beta 0.50.80 die BOOT-Taste am ESP kurz drücken. Die Rückmeldung erscheint danach automatisch.';
             }
-            return 'Webhook angelegt. Der ESP prüft die Verbindung. Nach einigen Sekunden «Kopplung prüfen» wählen.';
+            return 'Kopplung gestartet. Die Rückmeldung erscheint automatisch.';
         } catch (RuntimeException $error) {
             return $error->getMessage();
         }
@@ -255,11 +271,18 @@ class ESPSprachassistent extends IPSModule
             return false;
         }
         $this->WriteAttributeInteger('LinkSeen', time());
+        $this->SetBuffer('PairingRefresh', '1');
+        $this->SetTimerInterval('MusicTile', 250);
         if ($this->ReadAttributeInteger('DefaultsPending') === 1) {
             $this->WriteAttributeInteger('DefaultsPending', 0);
             $this->QueueSharedDefaults();
         }
         return true;
+    }
+
+    public function HasConfirmedPairing(): bool
+    {
+        return $this->ReadAttributeInteger('LinkSeen') > 0;
     }
 
     private function LinkSummary(array $status): string
@@ -279,8 +302,8 @@ class ESPSprachassistent extends IPSModule
             return $code ? sprintf('Der Webhook hat noch keine Kopplung bestätigt (HTTP %d).', $code)
                 : 'Keine Rückmeldung vom ESP. Symcon-Adresse und HTTP-Port prüfen und erneut koppeln.';
         }
-        return ($link['physical_confirmation'] ?? false) || ($status['web_password_set'] ?? false)
-            ? 'Bereit zum Koppeln.' : 'Kopplung ohne Web-Passwort ab Beta 0.50.80 verfügbar.';
+        return ($link['passwordless'] ?? false) || ($link['physical_confirmation'] ?? false) || ($status['web_password_set'] ?? false)
+            ? 'Bereit zum Koppeln.' : 'Direkte Kopplung ohne Web-Passwort ab Beta 0.50.81 verfügbar.';
     }
 
     public function CheckPairing(): string

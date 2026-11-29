@@ -19,7 +19,7 @@
       {"type":"ValidationTextBox","name":"PlayerIp","caption":"Sonos- oder Bose-IPv4-Adresse (optional)"},
       {"type":"Button","caption":"Player an dieser Adresse suchen","onClick":"echo MUSIKZENTRALE_AddPlayer($id, $PlayerIp);"},
       {"type":"Select","name":"Player","caption":"Gefundener Player","options":[]},
-      {"type":"Button","caption":"Freigeben","onClick":"echo MUSIKZENTRALE_SetPlayerAllowed($id, $Player, true);"},
+      {"type":"Button","caption":"Freigabe bestätigen","onClick":"echo MUSIKZENTRALE_SetPlayerAllowed($id, $Player, true);"},
       {"type":"Button","caption":"Freigabe aufheben","onClick":"echo MUSIKZENTRALE_SetPlayerAllowed($id, $Player, false);"}
     ]},
     {"type":"ExpansionPanel","caption":"Standards für neue ESP-Lautsprecher","items":[

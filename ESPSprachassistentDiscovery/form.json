@@ -12,7 +12,8 @@
         {"caption": "Name", "name": "name", "width": "220px"},
         {"caption": "Raum", "name": "room", "width": "150px"},
         {"caption": "IP-Adresse", "name": "ip", "width": "140px"},
-        {"caption": "Firmware", "name": "version", "width": "100px"}
+        {"caption": "Firmware", "name": "version", "width": "100px"},
+        {"caption": "Einrichtung", "name": "setupState", "width": "205px"}
       ],
       "values": []
     }
