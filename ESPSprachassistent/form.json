@@ -3,11 +3,11 @@
     {"type": "ValidationTextBox", "name": "Address", "caption": "Lokale Adresse des ESP-Lautsprechers"},
     {"type": "PasswordTextBox", "name": "WebPassword", "caption": "Web-Passwort des ESP (optional)"},
     {"type": "CheckBox", "name": "PreferredMusicTile", "caption": "Diesen ESP für die Musikzentrale bevorzugen"},
-    {"type": "CheckBox", "name": "DeviceTile", "caption": "Kachel für Gerätestatus und Weckwortprüfung anzeigen"},
-    {"type": "Label", "caption": "Die ESP-Adresse übernehmen und «ESP koppeln» wählen. Symcon übermittelt seine Adresse automatisch."}
+    {"type": "CheckBox", "name": "DeviceTile", "caption": "ESP-Kachel mit Gerätekonfiguration und Weckwortprüfungen anzeigen"},
+    {"type": "Label", "caption": "Symcon koppelt den ESP automatisch, sobald die Adresse übernommen ist."}
   ],
   "actions": [
-    {"type": "Button", "caption": "ESP koppeln", "onClick": "ESPVOICE_PairDevice($id);"},
+    {"type": "Button", "name": "RetryPairing", "caption": "Kopplung erneut versuchen", "visible": false, "onClick": "ESPVOICE_PairDevice($id);"},
     {"type": "Label", "name": "LinkStatus", "caption": "Bitte die ESP-Adresse übernehmen."},
     {"type": "Label", "name": "DeviceSummary", "caption": "Firmware unbekannt · Kein Abgleich"}
   ]

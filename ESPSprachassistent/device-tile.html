@@ -33,15 +33,16 @@
         <p id="activity"></p>
         <p id="notice" role="status" hidden></p>
     </header>
+    <details>
+        <summary>Gerätekonfiguration</summary>
+        <p id="settings-empty">Warte auf den Abgleich mit dem ESP.</p>
+        <dl id="settings"></dl>
+    </details>
     <section aria-labelledby="history-title">
         <h2 id="history-title">Letzte Weckwortprüfungen</h2>
         <p id="empty">Keine Prüfungen vorhanden.</p>
         <ul id="history"></ul>
     </section>
-    <details>
-        <summary>Geräteeinstellungen</summary>
-        <dl id="settings"></dl>
-    </details>
 </main>
 <script>
 'use strict';
@@ -112,7 +113,10 @@ function renderSettings(fields) {
     const signature = JSON.stringify(fields);
     if (signature === settingsSignature) return;
     settingsSignature = signature;
-    el('settings').replaceChildren(...Object.values(fields).map(field => {
+    const rows = Object.values(fields);
+    el('settings-empty').hidden = rows.length > 0;
+    el('settings-empty').textContent = 'Der ESP liefert keine Geräteeinstellungen.';
+    el('settings').replaceChildren(...rows.map(field => {
         const row = document.createElement('div');
         const caption = document.createElement('dt');
         const value = document.createElement('dd');

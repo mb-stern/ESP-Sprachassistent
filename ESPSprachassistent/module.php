@@ -107,6 +107,11 @@ class ESPSprachassistent extends IPSModule
             $this->SetBuffer('RestoreLinkOnTick', '');
             $this->RestoreLinkHook();
         }
+        if (!$this->HasConfirmedPairing() && trim($this->ReadPropertyString('Address')) !== '' &&
+            $this->GetBuffer('PairingDeadline') === '' && $this->GetBuffer('FirmwareWatch') === '' &&
+            $this->GetBuffer('PairingAttempt') !== $this->PairingKey()) {
+            $this->PairDevice();
+        }
         $type = ($this->GetBuffer('SpeechOnlyFirmware') !== '1' && $this->MusicTileOwner() === $this->InstanceID) || $this->ShowDeviceTile()
             ? (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1)
             : 0;
@@ -257,8 +262,21 @@ class ESPSprachassistent extends IPSModule
         return $status;
     }
 
+    private function PairingKey(): string
+    {
+        return hash('sha256', serialize([
+            trim($this->ReadPropertyString('Address')),
+            $this->ReadPropertyString('DeviceID'),
+            $this->ReadPropertyString('WebPassword'),
+        ]));
+    }
+
     public function PairDevice(): string
     {
+        if ((int) $this->GetBuffer('PairingDeadline') > time()) {
+            return $this->GetBuffer('PairingCaption');
+        }
+        $this->SetBuffer('PairingAttempt', $this->PairingKey());
         $this->ShowPairingStatus('Kopplung läuft …');
         try {
             $status = $this->DeviceStatus();
@@ -287,7 +305,7 @@ class ESPSprachassistent extends IPSModule
             }
             return $this->ShowPairingStatus('Gekoppelt. Der ESP ist verbunden.');
         } catch (RuntimeException $error) {
-            return $this->ShowPairingStatus($error->getMessage());
+            return $this->ShowPairingStatus($error->getMessage(), true);
         }
     }
 
@@ -345,10 +363,11 @@ class ESPSprachassistent extends IPSModule
         $this->SetTimerInterval('MusicTile', 250);
     }
 
-    private function ShowPairingStatus(string $caption): string
+    private function ShowPairingStatus(string $caption, bool $retry = false): string
     {
         $this->SetBuffer('PairingCaption', $caption);
         $this->UpdateFormField('LinkStatus', 'caption', $caption);
+        $this->UpdateFormField('RetryPairing', 'visible', $retry);
         return $caption;
     }
 
@@ -374,7 +393,7 @@ class ESPSprachassistent extends IPSModule
         if (time() >= $deadline) {
             $this->SetBuffer('PairingDeadline', '');
             $this->SetTimerInterval('PairingStatus', 0);
-            $this->ShowPairingStatus($caption);
+            $this->ShowPairingStatus($caption, true);
         }
     }
 
@@ -503,10 +522,18 @@ class ESPSprachassistent extends IPSModule
                     ? 'Für Musik und die Auswahl externer Sprachausgaben einmal die Musikzentrale im Objektbaum anlegen.'
                     : 'Für die zentrale Musikkachel einmal die Musikzentrale im Objektbaum anlegen.'];
             }
-            $form['actions'][1]['caption'] = (int) $this->GetBuffer('PairingDeadline') > time()
-                ? $this->GetBuffer('PairingCaption') : $this->LinkSummary($status);
+            $paired = $this->LinkConfirmed($status);
+            $pairing = (int) $this->GetBuffer('PairingDeadline') > time();
+            $attempted = $this->GetBuffer('PairingAttempt') === $this->PairingKey();
+            $form['actions'][0]['visible'] = !$paired && !$pairing && ($attempted || $this->HasConfirmedPairing());
+            $form['actions'][1]['caption'] = match (true) {
+                $paired => $this->LinkSummary($status),
+                $pairing, $attempted => $this->GetBuffer('PairingCaption') ?: $this->LinkSummary($status),
+                $this->HasConfirmedPairing() => $this->LinkSummary($status),
+                default => 'Automatische Kopplung wird vorbereitet.',
+            };
             $form['actions'][2]['caption'] = $this->DeviceSummary($status);
-            if ($this->LinkConfirmed($status)) {
+            if ($paired) {
                 $fields = [];
                 $formValues = [];
                 $autoSave = version_compare(IPS_GetKernelVersion(), '8.1', '>=');
@@ -546,6 +573,8 @@ class ESPSprachassistent extends IPSModule
                 }
             }
         } catch (RuntimeException $error) {
+            $form['actions'][0]['visible'] = $this->HasConfirmedPairing() ||
+                ($this->GetBuffer('PairingDeadline') === '' && $this->GetBuffer('PairingAttempt') === $this->PairingKey());
             $form['actions'][1]['caption'] = $error->getMessage();
             $form['actions'][2]['caption'] = $this->DeviceSummary([]);
         }
