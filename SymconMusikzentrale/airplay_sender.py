@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 from contextvars import ContextVar
+from dataclasses import dataclass
 import hmac
 from io import BytesIO
 import ipaddress
@@ -30,9 +31,15 @@ from yarl import URL
 
 
 ARTWORK_LIMIT = 512 * 1024
-SENDER_PROTOCOL = 4
+SENDER_PROTOCOL = 5
 SONOS_TIMING = ContextVar('sonos_timing', default=None)
 TRACK_OFFSET = ContextVar('track_offset', default=0)
+TRACK_PROGRESS = ContextVar('track_progress', default=None)
+
+
+@dataclass
+class TrackProgress:
+    seconds: float = 0.0
 
 
 class SonosTimingServer(TimingServer):
@@ -81,11 +88,19 @@ class SonosRtspSession(RtspSession):
             return None
 
 
-class SonosStreamClient(stream_client.StreamClient):
+class PlaybackStreamClient(stream_client.StreamClient):
     async def _stream_data(self, source, transport):
         await super()._stream_data(source, transport)
         if SONOS_TIMING.get() is not None and not transport.is_closing():
             self.rtsp.audio_drained = self.context.padding_sent >= self.context.latency
+
+    async def _send_packet(self, source, first_packet, transport):
+        sent = await super()._send_packet(source, first_packet, transport)
+        progress = TRACK_PROGRESS.get()
+        if sent and progress is not None:
+            # RAOP timestamps run ahead of the audio heard at the receiver.
+            progress.seconds = max(0.0, self.context.position - self.context.latency / self.context.sample_rate)
+        return sent
 
 
 class SonosAirPlayV2(airplayv2.AirPlayV2):
@@ -100,7 +115,7 @@ class ResumableFileSource(audio_source.FileSource):
     async def open(cls, filename, sample_rate, channels, sample_size):
         source = await super().open(filename, sample_rate, channels, sample_size)
         frame_size = channels * sample_size
-        source.pos = min(len(source.samples), TRACK_OFFSET.get() * sample_rate * frame_size)
+        source.pos = min(len(source.samples), int(TRACK_OFFSET.get() * sample_rate) * frame_size)
         source.start_position = source.pos
         return source
 
@@ -123,7 +138,7 @@ def alac_stereo_frame(audio):
 def install_sonos_timing():
     # pyatv 0.18 creates these objects internally; this process has one active playback task.
     raop.RtspSession = SonosRtspSession
-    raop.StreamClient = SonosStreamClient
+    raop.StreamClient = PlaybackStreamClient
     stream_client.TimingServer = SonosTimingServer
     airplayv2.AirPlayV2 = SonosAirPlayV2
     audio_source.FileSource = ResumableFileSource
@@ -137,6 +152,7 @@ class AirPlaySender:
         self.source = {}
         self.position = 0
         self.offset = 0
+        self.track_progress = TrackProgress()
         self.paused = False
         self.atv = None
         self.task = None
@@ -203,6 +219,8 @@ class AirPlaySender:
 
     async def play(self):
         scope = SONOS_TIMING.set({} if self.sonos else None)
+        self.track_progress = TrackProgress()
+        progress = TRACK_PROGRESS.set(self.track_progress)
         try:
             while self.position < len(self.tracks):
                 item = self.tracks[self.position]
@@ -220,6 +238,7 @@ class AirPlaySender:
                 if self.sonos:
                     await self.close_receiver()
                 self.offset = 0
+                self.track_progress.seconds = 0.0
                 self.position += 1
                 if self.sonos and self.position < len(self.tracks):
                     self.volume = await self.current_sonos_volume()
@@ -237,6 +256,7 @@ class AirPlaySender:
             try:
                 await self.close_receiver()
             finally:
+                TRACK_PROGRESS.reset(progress)
                 SONOS_TIMING.reset(scope)
 
     def is_source_url(self, url):
@@ -317,13 +337,7 @@ class AirPlaySender:
             raise ValueError('Auf diesem AirPlay-Empfänger läuft keine Wiedergabe der Musikzentrale.')
         index = self.position
         item = self.tracks[index]
-        position = self.offset
-        if self.atv is not None and item.get('kind') != 'station':
-            playback = await self.atv.metadata.playing()
-            if playback.device_state == DeviceState.Playing:
-                position += max(0, playback.position or 0)
-        if task.done() or self.position != index:
-            raise ValueError('Der AirPlay-Titel hat inzwischen gewechselt.')
+        position = 0 if item.get('kind') == 'station' else self.offset + self.track_progress.seconds
         await self.stop()
         self.position = index
         self.offset = position
@@ -400,10 +414,15 @@ class AirPlaySender:
                 volume = round(atv.audio.volume)
             except Exception:
                 pass
+        commands = ['start', 'pause', 'stop']
+        if self.position > 0:
+            commands.append('previous')
+        if self.position + 1 < len(self.tracks):
+            commands.append('next')
+        status = {'state':state, 'volume':volume, 'transport_commands':commands}
         if item.get('kind') == 'station':
-            return {'state':state,'station':item['title'],'volume':volume}
-        return {key:item[key] for key in ('title','artist','album','cover_url') if key in item} | {
-            'state':state, 'volume':volume}
+            return status | {'station':item['title']}
+        return status | {key:item[key] for key in ('title','artist','album','cover_url') if key in item}
 
 
 async def main(folder):
