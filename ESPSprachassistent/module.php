@@ -107,7 +107,7 @@ class ESPSprachassistent extends IPSModule
             $this->SetBuffer('RestoreLinkOnTick', '');
             $this->RestoreLinkHook();
         }
-        $type = $this->MusicTileOwner() === $this->InstanceID || $this->ShowDeviceTile()
+        $type = ($this->GetBuffer('SpeechOnlyFirmware') !== '1' && $this->MusicTileOwner() === $this->InstanceID) || $this->ShowDeviceTile()
             ? (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1)
             : 0;
         if ($this->GetBuffer('MusicTileType') !== (string) $type) {
@@ -139,13 +139,30 @@ class ESPSprachassistent extends IPSModule
 
     public function GetVisualizationTile(): string
     {
-        if ($this->MusicTileOwner() === $this->InstanceID) return file_get_contents(__DIR__ . '/tile.html');
+        if ($this->GetBuffer('SpeechOnlyFirmware') !== '1' && $this->MusicTileOwner() === $this->InstanceID)
+            return file_get_contents(__DIR__ . '/tile.html');
         return $this->ShowDeviceTile() ? file_get_contents(__DIR__ . '/device-tile.html') : '';
     }
 
     private function ShowDeviceTile(): bool
     {
         return $this->HasConfirmedPairing() && $this->ReadPropertyBoolean('DeviceTile');
+    }
+
+    public function ReceiveSpeechTargets(string $revision, string $json): void
+    {
+        if (!$this->HasConfirmedPairing() || $this->GetBuffer('FirmwareWatch') !== '' ||
+            strlen($json) > 16000 || hash('sha256', $json) !== $revision) return;
+        try {
+            $status = $this->PairedStatus();
+            if (!isset($status['voice_targets']) || ($status['voice_targets']['revision'] ?? '') === $revision ||
+                ($status['active'] ?? false)) return;
+            $payload = json_decode($json, true, 6, JSON_THROW_ON_ERROR);
+            $this->Api('/api/voice-targets', ['action' => 'sync', 'revision' => $revision] + $payload, 5);
+            $this->ReloadForm();
+        } catch (RuntimeException | JsonException $error) {
+            $this->SendDebug('Sprachausgabe-Abgleich', $error->getMessage(), 0);
+        }
     }
 
     private function LinkPath(): string
@@ -236,6 +253,7 @@ class ESPSprachassistent extends IPSModule
         if (($expected !== '' && $expected !== $device) || ($linked !== '' && $linked !== $device)) {
             throw new RuntimeException('Die gespeicherte Adresse gehört zu einem anderen ESP-Lautsprecher.');
         }
+        $this->SetBuffer('SpeechOnlyFirmware', isset($status['voice_targets']) ? '1' : '0');
         return $status;
     }
 
@@ -449,16 +467,21 @@ class ESPSprachassistent extends IPSModule
 
         $targets = ['esp' => 'Dieser ESP-Lautsprecher'];
         $voiceOutput = 'esp';
-        foreach ($status['music_targets']['targets'] ?? [] as $target) {
+        $voiceTargets = $status['voice_targets'] ?? $status['music_targets'] ?? null;
+        foreach ($voiceTargets['targets'] ?? [] as $target) {
             if (!($target['allowed'] ?? false) || !in_array($target['provider'] ?? '', ['sonos', 'lms', 'bose'], true)) {
                 continue;
             }
             $targets[$target['id']] = $target['name'];
+            if (isset($status['voice_targets'])) {
+                $add('mute_' . $target['id'], 'Im Gespräch stumm · ' . $target['name'],
+                    (bool) ($target['conversation_mute'] ?? false), ['name' => 'DeviceMute_' . bin2hex($target['id'])]);
+            }
             if ($target['voice_output'] ?? false) {
                 $voiceOutput = $target['id'];
             }
         }
-        $add('voice_output', 'Sprachantwort ausgeben auf', isset($status['music_targets']) ? $voiceOutput : null, $choices($targets));
+        $add('voice_output', 'Sprachantwort ausgeben auf', $voiceTargets !== null ? $voiceOutput : null, $choices($targets));
         return $settings;
     }
 
@@ -470,15 +493,16 @@ class ESPSprachassistent extends IPSModule
             $form['elements'] = array_values(array_filter($form['elements'], static fn ($field) =>
                 ($field['name'] ?? '') !== 'PreferredMusicTile'));
         }
-        if (!$hasCentre) {
-            $form['elements'][] = ['type' => 'Label',
-                'caption' => 'Für die zentrale Musikkachel einmal die eigene Instanz Musikzentrale im Objektbaum anlegen. Bis dahin kann die bisherige ESP-Musikkachel verwendet werden.'];
-        }
         if (trim($this->ReadPropertyString('Address')) === '') {
             return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         }
         try {
             $status = $this->DeviceStatus();
+            if (!$hasCentre) {
+                $form['elements'][] = ['type' => 'Label', 'caption' => isset($status['voice_targets'])
+                    ? 'Für Musik und die Auswahl externer Sprachausgaben einmal die Musikzentrale im Objektbaum anlegen.'
+                    : 'Für die zentrale Musikkachel einmal die Musikzentrale im Objektbaum anlegen.'];
+            }
             $form['actions'][1]['caption'] = (int) $this->GetBuffer('PairingDeadline') > time()
                 ? $this->GetBuffer('PairingCaption') : $this->LinkSummary($status);
             $form['actions'][2]['caption'] = $this->DeviceSummary($status);
@@ -941,7 +965,12 @@ class ESPSprachassistent extends IPSModule
             $this->Api('/api/wake', ['wake_tone' => $changes['wake_tone']], 5);
         }
         if (isset($changes['voice_output'])) {
-            $this->Api('/api/music/targets', ['action' => 'voice_output', 'target_id' => $changes['voice_output'], 'enabled' => true], 5);
+            $path = isset($status['voice_targets']) ? '/api/voice-targets' : '/api/music/targets';
+            $this->Api($path, ['action' => 'voice_output', 'target_id' => $changes['voice_output'], 'enabled' => true], 5);
+        }
+        foreach ($changes as $key => $value) {
+            if (!str_starts_with($key, 'mute_')) continue;
+            $this->Api('/api/voice-targets', ['action' => 'conversation_mute', 'target_id' => substr($key, 5), 'enabled' => $value], 5);
         }
     }
 

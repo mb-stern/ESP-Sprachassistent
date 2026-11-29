@@ -24,6 +24,7 @@ class SymconMusikzentrale extends IPSModule
             $this->RegisterAttributeString($attribute, '{}');
         }
         $this->RegisterTimer('MusicStatus', 0, 'MUSIKZENTRALE_UpdatePlayback($_IPS["TARGET"]);');
+        $this->RegisterTimer('SpeechTargetsSync', 0, 'MUSIKZENTRALE_SyncSpeechTargets($_IPS["TARGET"]);');
     }
 
     public function ApplyChanges()
@@ -33,6 +34,7 @@ class SymconMusikzentrale extends IPSModule
         $this->SetVisualizationType($primary ?
             (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1) : 0);
         $this->SetTimerInterval('MusicStatus', $primary ? 1000 : 0);
+        $this->SetTimerInterval('SpeechTargetsSync', $primary ? 15000 : 0);
     }
 
     private function Primary(): bool
@@ -558,6 +560,10 @@ class SymconMusikzentrale extends IPSModule
         $entry = $queue[$id];
         $current = $entry['items'][$entry['index']];
         $status = $this->Snapshot()[$id] ?? [];
+        // The ESP temporarily owns Bose's transport during a spoken response.
+        $uri = html_entity_decode((string) ($status['uri'] ?? ''), ENT_QUOTES | ENT_XML1);
+        if (preg_match('~\Ahttp://([0-9.]+):8767/voice/[0-9a-f]{32}\.mp3\z~', $uri, $match) &&
+            MusicNetwork::isLocalIp($match[1])) return;
         if ($this->BoseOwns($current, $status)) {
             $seconds = ($status['duration'] ?? 0) ?: ($current['duration'] ?? 0);
             if ($seconds > 0 && ($status['position'] ?? 0) >= $seconds - 4 && $status['state'] === 'playing') {
@@ -678,6 +684,43 @@ class SymconMusikzentrale extends IPSModule
             'event' => 'music_configuration_changed',
             'state' => $this->State($this->Sources(), $this->Attribute('Players')),
         ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+        if ($this->Primary()) $this->SetTimerInterval('SpeechTargetsSync', 1500);
+    }
+
+    public function SyncSpeechTargets(): void
+    {
+        if (!$this->Primary()) {
+            $this->SetTimerInterval('SpeechTargetsSync', 0);
+            return;
+        }
+        $this->SetTimerInterval('SpeechTargetsSync', 15000);
+        if (!function_exists('ESPVOICE_ReceiveSpeechTargets') || $this->ReadAttributeString('Players') === '{}') return;
+        $rows = [];
+        $servers = [];
+        $sources = $this->Attribute('Sources');
+        foreach ($this->Attribute('Players') as $target) {
+            if (!$target['allowed'] || count($rows) >= 24) continue;
+            $row = ['provider' => $target['provider'], 'name' => $target['name'], 'uuid' => $target['uid']];
+            if ($target['provider'] === 'lms') {
+                $server = $sources[$target['source_id']] ?? null;
+                if ($server === null || (!isset($servers[$server['id']]) && count($servers) >= 4)) continue;
+                $servers[$server['id']] = ['url' => $server['url'], 'user' => $server['user'] ?? '',
+                    'password' => $server['password'] ?? ''];
+                $row['server'] = $server['url'];
+            } else {
+                if (!in_array($target['provider'], ['sonos', 'bose'], true)) continue;
+                $row['host'] = parse_url($target['url'], PHP_URL_HOST);
+            }
+            $rows[] = $row;
+        }
+        $plan = ['targets' => $rows, 'servers' => array_values($servers)];
+        $json = json_encode($plan, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        $revision = hash('sha256', $json);
+        foreach (IPS_GetInstanceListByModuleID(self::SPEAKER) as $speaker) {
+            $status = @IPS_GetInstance($speaker)['InstanceStatus'] ?? IS_NOTCREATED;
+            if (in_array($status, [IS_CREATING, IS_DELETING, IS_NOTCREATED], true)) continue;
+            ESPVOICE_ReceiveSpeechTargets($speaker, $revision, $json);
+        }
     }
 
     private static function Text($value, int $limit = 384): string

@@ -6,7 +6,7 @@ Der ESP-Sprachassistent ist eine Firmware für das **Waveshare ESP32-S3-AUDIO-Bo
 
 Die Haussteuerung verbindet sich optional über **MCP (Model Context Protocol)** mit der eigenen Symcon-Installation. Für diese Integration verwenden wir den nativen MCP-Server der **Rust-Version von Symcon** unter **Kern-Instanzen → MCP**. Dort wird der Token mit den gewünschten Rechten eingerichtet. Die MCP-Adresse und der Token gehören ins ESP-Webinterface. [Symcon zur MCP-Schnittstelle](https://www.symcon.de/de/service/dokumentation/entwicklerbereich/sdk-tools/ki-agenten/mcp-server/)
 
-Der Lautsprecher sucht Musik in Plex, LMS und Radio Browser. Er kann selbst abspielen oder freigegebene Sonos-Geräte, LMS-Radios und Bose SoundTouch ansteuern. Das optionale **Symcon-Modul** stellt eine zentrale Musik-Kachel bereit. Gekoppelte ESP-Lautsprecher mit Beta 0.50.82 verwenden dieselbe Musikzentrale auch per Sprache.
+Die **Musikzentrale** sucht Musik in Plex, LMS und Radio Browser und steuert freigegebene Sonos-Geräte, LMS-Radios und Bose SoundTouch. Gekoppelte ESP-Lautsprecher leiten Sprachbefehle für Musik an dieselbe Musikzentrale weiter. Seit Beta 0.50.83 ist der ESP selbst ein Ziel für Sprachantworten.
 
 ## Verwendeter Lautsprecher
 
@@ -16,13 +16,13 @@ Für dieses Projekt verwenden wir das runde **Waveshare ESP32-S3-AUDIO-Board** m
 
 1. Unter [GitHub Releases](https://github.com/mb-stern/ESP-Sprachassistent/releases) das USB-Vollimage `symcon-speaker-beta-<Version>.bin` für das Waveshare-Board herunterladen.
 2. Das Board mit einem USB-Datenkabel verbinden. Im [Espressif Flash Download Tool](https://www.espressif.com/en/support/download/other-tools) **ESP32-S3** und den passenden COM-Port auswählen. Das Vollimage als einzigen Eintrag bei **`0x0`** aktivieren und flashen. Falls der Flashmodus nicht automatisch startet, **BOOT** gedrückt halten, **RESET** kurz drücken und danach **BOOT** loslassen.
-3. Den ESP neu starten. Das Setup-WLAN öffnen und das Heim-WLAN einrichten. Nach dem Verbinden zeigt das Setup die neue IPv4-Adresse. Das Webinterface unter dieser Adresse öffnen und dort OpenAI-Schlüssel, bei Bedarf Symcon-MCP und die gewünschten Musikquellen einrichten.
+3. Den ESP neu starten. Das Setup-WLAN öffnen und das Heim-WLAN einrichten. Nach dem Verbinden zeigt das Setup die neue IPv4-Adresse. Das Webinterface unter dieser Adresse öffnen und dort OpenAI-Schlüssel, bei Bedarf Symcon-MCP einrichten.
 
 Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-Updates an. Die App-BIN `*-app.bin` und `ota-release.json` bilden das OTA-Paket. Ab Beta 0.40.5 ist die [GitHub-OTA-Adresse](https://mb-stern.github.io/ESP-Sprachassistent/ota/ota-release.json) voreingestellt. Lautsprecher mit dem bisherigen Nextcloud-Feed wechseln nach dem einmaligen Übergangsupdate automatisch zu GitHub, sobald Manifest und App-BIN dort verfügbar sind.
 
 ## Symcon-Modul installieren
 
-In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.29 aktualisieren.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.30 aktualisieren.
 
 ### Musikzentrale
 
@@ -41,7 +41,7 @@ Unter **OpenAI und MCP** kannst du pro gekoppeltem ESP die MCP-Adresse und neue 
 
 Unter **Standards für neue ESP-Lautsprecher** kann die Musikzentrale die allgemeinen Einstellungen eines gekoppelten ESP als Vorlage speichern. Gemeinsame Zugangsdaten lassen sich dort separat hinterlegen. Neue ESPs übernehmen die hinterlegten Werte bei der ersten bestätigten Kopplung. Gerätename, Raum, Lautstärke der laufenden Wiedergabe und zugewiesener Sprachausgabe-Player werden individuell konfiguriert.
 
-Die Sprachsteuerung nutzt automatisch die in Symcon eingerichtete Musikzentrale. Für die lokale Wiedergabe und bei Betrieb ohne Musikzentrale verwendet der ESP seine eigene Musikkonfiguration.
+Gekoppelte ESPs verwenden die Musikzentrale für Musik-Sprachbefehle. Die Musikzentrale gleicht ihre freigegebenen Player mit jedem ESP ab. In der jeweiligen ESP-Instanz kannst du das Ziel für Sprachantworten und die Stummschaltung während des Gesprächs einstellen. Für Sprachantworten auf LMS wird das PCM-Plugin verwendet.
 
 Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstatus. Unter **Firmware-Update** kannst du reguläre Updates und Nextcloud-Testversionen prüfen und installieren. Der reguläre Kanal ist in der Firmware fest auf GitHub eingestellt. Für Testversionen ist ein HTTPS-Freigabelink zum Ordner oder die direkte Adresse zu `ota-test.json` möglich. **Nextcloud-Diagnose** verwaltet die separate Freigabe für Diagnose-Uploads.
 
