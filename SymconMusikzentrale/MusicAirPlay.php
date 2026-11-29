@@ -8,7 +8,7 @@ use RuntimeException;
 final class MusicAirPlay
 {
     private const SETUP_LOCK = 'SymconMusicAirPlaySetup';
-    private const SENDER_PROTOCOL = 5;
+    private const SENDER_PROTOCOL = 6;
     public const SETUP_SECONDS = 240;
 
     public function __construct(private MusicNetwork $network, private int $instance, private string $python)
@@ -28,7 +28,8 @@ final class MusicAirPlay
             }
             return ['state' => 'stopped'];
         }
-        return $this->request($this->endpoint($directory), $action, $data, 3200);
+        $timeout = in_array($action, ['pair_begin', 'pair_finish'], true) ? 13000 : 3200;
+        return $this->request($this->endpoint($directory), $action, $data, $timeout);
     }
 
     private function runtimeDirectory(): string

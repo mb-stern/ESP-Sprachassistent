@@ -472,10 +472,66 @@ class SymconMusikzentrale extends IPSModule
             unset($list);
         }
         unset($panel);
+        $appleTVs = $this->PairableAppleTVs();
+        if ($appleTVs !== []) {
+            $options = array_values(array_map(static fn ($player) =>
+                ['caption' => $player['name'] . ' (' . $player['model'] . ')', 'value' => $player['id']], $appleTVs));
+            $form['actions'][] = [
+                'type' => 'PopupButton', 'caption' => 'Apple TV koppeln',
+                'popup' => [
+                    'caption' => 'Apple TV koppeln', 'closeCaption' => 'Abbrechen',
+                    'items' => [
+                        ['type' => 'Select', 'name' => 'AirPlayPairTarget', 'caption' => 'Apple TV', 'options' => $options],
+                        ['type' => 'Button', 'caption' => 'PIN anzeigen',
+                            'onClick' => 'MUSIKZENTRALE_BeginAppleTVPairing($id, $AirPlayPairTarget);'],
+                        ['type' => 'Label', 'name' => 'AirPlayPairStatus', 'caption' => ''],
+                        ['type' => 'PasswordTextBox', 'name' => 'AirPlayPairPin', 'caption' => 'Vierstelliger Code vom Apple TV', 'value' => ''],
+                    ],
+                    'buttons' => [['caption' => 'Koppeln', 'onClick' =>
+                        'echo MUSIKZENTRALE_FinishAppleTVPairing($id, $AirPlayPairTarget, $AirPlayPairPin);']],
+                ],
+            ];
+        }
         if (!$this->Primary()) {
             array_unshift($form['actions'], ['type' => 'Label', 'caption' => 'Die erste Musikzentrale stellt die Kachel bereit.']);
         }
         return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    private function PairableAppleTVs(): array
+    {
+        return array_filter($this->Players(), static fn ($player) => $player['allowed'] &&
+            $player['provider'] === 'airplay' && str_starts_with($player['model'] ?? '', 'Apple TV'));
+    }
+
+    public function BeginAppleTVPairing(string $id): void
+    {
+        $this->UpdateFormField('AirPlayPairPin', 'value', '');
+        try {
+            $player = $this->PairableAppleTVs()[$id] ?? throw new RuntimeException('Bitte ein freigegebenes Apple TV wählen.');
+            if (!$this->PrepareAirPlay(true)) {
+                throw new RuntimeException('AirPlay wird eingerichtet. Danach nochmals «PIN anzeigen» wählen.');
+            }
+            $this->AirPlayTarget($player, 'pair_begin');
+            $message = 'Den Code auf dem Apple TV ablesen und hier eingeben.';
+        } catch (RuntimeException $error) {
+            $message = $error->getMessage();
+        }
+        $this->UpdateFormField('AirPlayPairStatus', 'caption', $message);
+    }
+
+    public function FinishAppleTVPairing(string $id, string $pin): string
+    {
+        try {
+            $player = $this->PairableAppleTVs()[$id] ?? throw new RuntimeException('Bitte ein freigegebenes Apple TV wählen.');
+            $pin = trim($pin);
+            if (!preg_match('/\A[0-9]{4}\z/', $pin)) return 'Bitte den vierstelligen Code vom Apple TV eingeben.';
+            $this->AirPlayTarget($player, 'pair_finish', ['pin' => $pin]);
+            $this->UpdateFormField('AirPlayPairPin', 'value', '');
+            return 'MESSAGE:Apple TV ist mit der Musikzentrale gekoppelt.';
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
     }
 
     public function ServerRowForm(string $id): string
