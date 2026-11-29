@@ -3,6 +3,7 @@
     {"type": "ValidationTextBox", "name": "Address", "caption": "Lokale Adresse des ESP-Lautsprechers"},
     {"type": "PasswordTextBox", "name": "WebPassword", "caption": "Web-Passwort des ESP"},
     {"type": "ValidationTextBox", "name": "SymconAddress", "caption": "Lokale Symcon-Adresse für den Webhook (optional)"},
+    {"type": "CheckBox", "name": "UseSharedDefaults", "caption": "Bei der ersten Kopplung die Standards der Musikzentrale übernehmen"},
     {"type": "CheckBox", "name": "PreferredMusicTile", "caption": "Diesen ESP für die Musikzentrale bevorzugen"},
     {"type": "Label", "caption": "Adresse und Web-Passwort zuerst übernehmen. Die Symcon-Adresse wird automatisch ermittelt. Bei Bedarf IPv4-Adresse und HTTP-Port angeben."}
   ],

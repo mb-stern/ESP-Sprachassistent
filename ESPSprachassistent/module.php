@@ -8,6 +8,10 @@ class ESPSprachassistent extends IPSModule
     private const CONTROLS = ['pause', 'resume', 'stop', 'previous', 'next'];
     private const MODULE = '{AC4EC68E-0577-4D25-B53E-C43E9857FC74}';
     private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
+    private const MUSIC_CENTRE = '{B9C3C7D5-C578-445A-A123-D2774902CDD0}';
+    private const SHAREABLE = ['location', 'timezone', 'voice', 'web_search', 'auto_memory', 'idle_seconds',
+        'speech_volume', 'sonos_speech_volume', 'gain', 'automatic_gain', 'coordinate', 'sensitivity',
+        'wake_tone', 'noise_guard_mode'];
 
     public function Create()
     {
@@ -17,9 +21,12 @@ class ESPSprachassistent extends IPSModule
         $this->RegisterPropertyString('WebPassword', '');
         $this->RegisterPropertyString('SymconAddress', '');
         $this->RegisterPropertyBoolean('PreferredMusicTile', false);
+        $this->RegisterPropertyBoolean('UseSharedDefaults', true);
         $this->RegisterAttributeString('LinkDevice', '');
         $this->RegisterAttributeString('LinkToken', '');
         $this->RegisterAttributeInteger('LinkSeen', 0);
+        $this->RegisterAttributeInteger('DefaultsPending', 0);
+        $this->RegisterAttributeString('DefaultsResult', '');
         $this->RegisterTimer('MusicTile', 0, 'ESPVOICE_RefreshMusicTile($_IPS["TARGET"]);');
     }
 
@@ -56,6 +63,9 @@ class ESPSprachassistent extends IPSModule
 
     private function MusicTileOwner(): int
     {
+        if (IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE) !== []) {
+            return 0;
+        }
         $ids = IPS_GetInstanceListByModuleID(self::MODULE);
         sort($ids, SORT_NUMERIC);
         $first = 0;
@@ -189,6 +199,9 @@ class ESPSprachassistent extends IPSModule
             $url = $this->LinkUrl();
             $this->UpdateLinkHook(true);
             $token = $this->ReadAttributeString('LinkToken') ?: bin2hex(random_bytes(32));
+            if ($this->ReadAttributeString('LinkDevice') === '' && $this->ReadPropertyBoolean('UseSharedDefaults')) {
+                $this->WriteAttributeInteger('DefaultsPending', 1);
+            }
             $this->WriteAttributeString('LinkToken', $token);
             $this->WriteAttributeString('LinkDevice', $device);
             $this->WriteAttributeInteger('LinkSeen', 0);
@@ -226,6 +239,10 @@ class ESPSprachassistent extends IPSModule
             return false;
         }
         $this->WriteAttributeInteger('LinkSeen', time());
+        if ($this->ReadAttributeInteger('DefaultsPending') === 1) {
+            $this->WriteAttributeInteger('DefaultsPending', 0);
+            $this->QueueSharedDefaults();
+        }
         return true;
     }
 
@@ -325,6 +342,10 @@ class ESPSprachassistent extends IPSModule
     public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
+        if (IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE) !== []) {
+            $form['elements'] = array_values(array_filter($form['elements'], static fn ($field) =>
+                ($field['name'] ?? '') !== 'PreferredMusicTile'));
+        }
         $owner = $this->MusicTileOwner();
         if ($owner > 0) {
             $form['elements'][] = [
@@ -359,6 +380,20 @@ class ESPSprachassistent extends IPSModule
                 }
                 $fields[] = ['type' => 'Label', 'name' => 'DeviceSettingsStatus', 'caption' => ''];
                 $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'ESP-Geräteeinstellungen', 'items' => $fields];
+                $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'OpenAI und MCP', 'items' => [
+                    ['type' => 'PasswordTextBox', 'name' => 'OpenAIInput', 'caption' => 'Neuer OpenAI-Schlüssel'],
+                    ['type' => 'ValidationTextBox', 'name' => 'MCPAddressInput', 'caption' => 'MCP-Adresse',
+                        'value' => (string) ($status['symcon']['endpoint'] ?? '')],
+                    ['type' => 'PasswordTextBox', 'name' => 'MCPTokenInput', 'caption' => 'Neuer MCP-Token'],
+                    ['type' => 'Label', 'caption' => 'Leere Schlüsselfelder behalten die am ESP gespeicherten Werte.'],
+                    ['type' => 'Button', 'caption' => 'Zugangsdaten am ESP speichern',
+                        'onClick' => 'echo ESPVOICE_SaveAccess($id, $OpenAIInput, $MCPAddressInput, $MCPTokenInput);'],
+                ]];
+                if (IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE) !== []) {
+                    $form['actions'][] = ['type' => 'Button', 'caption' => 'Standards der Musikzentrale übernehmen',
+                        'onClick' => 'echo ESPVOICE_QueueSharedDefaults($id);'];
+                    $form['actions'][] = ['type' => 'Label', 'caption' => $this->ReadAttributeString('DefaultsResult')];
+                }
             }
         } catch (RuntimeException $error) {
             $form['actions'][] = ['type' => 'Label', 'name' => 'LinkStatus', 'caption' => $error->getMessage()];
@@ -366,37 +401,101 @@ class ESPSprachassistent extends IPSModule
         return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
+    private function PairedStatus(): array
+    {
+        $status = $this->DeviceStatus();
+        if ($this->ReadAttributeInteger('LinkSeen') <= 0 ||
+            !($status['web_password_set'] ?? false) || !($status['symcon_link']['configured'] ?? false)) {
+            throw new RuntimeException('Bitte den ESP zuerst koppeln.');
+        }
+        return $status;
+    }
+
+    public function SaveAccess(string $openai, string $endpoint, string $token): string
+    {
+        try {
+            $status = $this->PairedStatus();
+            $this->WriteAccess($openai, $endpoint, $token, $status);
+            $this->UpdateFormField('OpenAIInput', 'value', '');
+            $this->UpdateFormField('MCPTokenInput', 'value', '');
+            return 'Zugangsdaten am ESP gespeichert.';
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+    }
+
+    private function WriteAccess(string $openai, string $endpoint, string $token, array $status): void
+    {
+        foreach ([$openai, $endpoint, $token] as $field) {
+            if (strlen($field) > 512 || preg_match('/[\x00-\x20\x7f]/', $field)) {
+                throw new RuntimeException('Bitte die Zugangsdaten und die MCP-Adresse prüfen.');
+            }
+        }
+        $mcp = [];
+        if ($endpoint !== '' && $endpoint !== ($status['symcon']['endpoint'] ?? '')) {
+            $parts = parse_url($endpoint);
+            if ($parts === false || !in_array($parts['scheme'] ?? '', ['https', 'http'], true) ||
+                empty($parts['host']) || isset($parts['user']) || isset($parts['pass']) || isset($parts['fragment'])) {
+                throw new RuntimeException('Bitte eine gültige MCP-Adresse mit HTTP oder HTTPS eingeben.');
+            }
+            $mcp['endpoint'] = $endpoint;
+        }
+        if ($token !== '') $mcp['token'] = $token;
+        if ($mcp !== []) {
+            if (($mcp['endpoint'] ?? ($status['symcon']['endpoint'] ?? '')) === '') {
+                throw new RuntimeException('Zum MCP-Token gehört auch eine MCP-Adresse.');
+            }
+            $this->Api('/api/mcp', $mcp, 5);
+        }
+        if ($openai !== '') $this->Api('/api/key', ['key' => $openai], 5);
+    }
+
+    public function ReadSharedDefaults(): string
+    {
+        $fields = array_intersect_key($this->DeviceSettings($this->PairedStatus()), array_fill_keys(self::SHAREABLE, true));
+        return json_encode(array_map(static fn ($f) => $f['value'], $fields), JSON_THROW_ON_ERROR);
+    }
+
+    public function QueueSharedDefaults(): string
+    {
+        $instances = IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE);
+        if ($instances === [] || !function_exists('MUSIKZENTRALE_QueueDefaults')) {
+            return 'Keine Musikzentrale für gemeinsame Standards eingerichtet.';
+        }
+        if ($this->ReadAttributeInteger('LinkSeen') <= 0) return 'Bitte den ESP zuerst koppeln.';
+        $queued = MUSIKZENTRALE_QueueDefaults(min($instances), $this->InstanceID);
+        if ($queued) $this->WriteAttributeString('DefaultsResult', 'Die gemeinsamen Standards werden übertragen.');
+        return $queued ? 'Die gemeinsamen Standards werden übertragen.' : 'In der Musikzentrale sind noch keine Standards eingerichtet.';
+    }
+
+    public function ApplySharedDefaults(string $settings, string $endpoint, string $token, string $openai): void
+    {
+        try {
+            $status = $this->PairedStatus();
+            $data = json_decode($settings, true) ?? [];
+            $changes = array_intersect_key($data, array_fill_keys(self::SHAREABLE, true));
+            $settings = $this->DeviceSettings($status);
+            $pending = $this->ValidateChanges($changes, $settings);
+            $this->ApplyDeviceSettings($pending, $status);
+            $this->WriteAccess($openai, $endpoint, $token, $status);
+            $this->WriteAttributeString('DefaultsResult', 'Gemeinsame Standards am ESP gespeichert.');
+        } catch (RuntimeException $error) {
+            $this->WriteAttributeString('DefaultsResult', 'Gemeinsame Standards konnten nicht vollständig übertragen werden. ' . $error->getMessage());
+        }
+    }
+
     public function SaveDeviceSettings(string $json): void
     {
         $fields = [];
         $pending = [];
         try {
-            $status = $this->DeviceStatus();
-            if ($this->ReadAttributeInteger('LinkSeen') <= 0 ||
-                !($status['web_password_set'] ?? false) || !($status['symcon_link']['configured'] ?? false)) {
-                throw new RuntimeException('Bitte den ESP zuerst koppeln.');
-            }
+            $status = $this->PairedStatus();
             $fields = $this->DeviceSettings($status);
             $changes = strlen($json) <= 4096 ? json_decode($json, true, 4) : null;
             if (!is_array($changes) || array_diff_key($changes, $fields) !== []) {
                 throw new RuntimeException('Unbekannte Geräteeinstellung.');
             }
-            foreach ($changes as $key => $value) {
-                $field = $fields[$key];
-                $old = $field['value'];
-                $valid = match ($field['type']) {
-                    'CheckBox' => is_bool($value),
-                    'NumberSpinner' => is_int($value) && $value >= $field['minimum'] && $value <= $field['maximum'],
-                    'Select' => in_array($value, array_column($field['options'], 'value'), true),
-                    default => is_string($value) && strlen($value) <= 96 && !preg_match('/[\x00-\x1f\x7f]/', $value),
-                };
-                if (!$valid) {
-                    throw new RuntimeException('Ungültiger Wert für «' . $field['caption'] . '».');
-                }
-                if ($value !== $old) {
-                    $pending[$key] = $value;
-                }
-            }
+            $pending = $this->ValidateChanges($changes, $fields);
             $this->ApplyDeviceSettings($pending, $status);
             $this->UpdateFormField('DeviceSettingsStatus', 'caption', 'Einstellungen am ESP gespeichert.');
         } catch (RuntimeException $error) {
@@ -413,6 +512,24 @@ class ESPSprachassistent extends IPSModule
             }
             $this->UpdateFormField('DeviceSettingsStatus', 'caption', $error->getMessage());
         }
+    }
+
+    private function ValidateChanges(array $changes, array $fields): array
+    {
+        $pending = [];
+        foreach ($changes as $key => $value) {
+            if (!isset($fields[$key])) continue;
+            $field = $fields[$key];
+            $valid = match ($field['type']) {
+                'CheckBox' => is_bool($value),
+                'NumberSpinner' => is_int($value) && $value >= $field['minimum'] && $value <= $field['maximum'],
+                'Select' => in_array($value, array_column($field['options'], 'value'), true),
+                default => is_string($value) && strlen($value) <= 96 && !preg_match('/[\x00-\x1f\x7f]/', $value),
+            };
+            if (!$valid) throw new RuntimeException('Ungültiger Wert für «' . $field['caption'] . '».');
+            if ($value !== $field['value']) $pending[$key] = $value;
+        }
+        return $pending;
     }
 
     private function ApplyDeviceSettings(array $changes, array $status): void

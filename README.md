@@ -1,4 +1,6 @@
-# ESP-Sprachassistent
+# Symcon Sprache und Musik
+
+Symcon per Sprache über MCP bedienen, lokale Musik aus Plex und LMS abspielen und Webradio über Radio Browser hören. Die Musikzentrale steuert Sonos, LMS und Bose SoundTouch direkt aus Symcon.
 
 Der ESP-Sprachassistent ist eine Firmware für das **Waveshare ESP32-S3-AUDIO-Board mit 16 MB Flash**. Er erkennt das Weckwort «Hey Symcon» lokal. Nach der Aktivierung verbindet er sich für das Sprachgespräch über das Internet mit der **OpenAI-API**. Dafür braucht er einen eigenen API-Schlüssel. Ein zusätzlicher Sprachserver im Heimnetz ist nicht nötig.
 
@@ -20,25 +22,36 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-In Symcon unter **Kern-Instanzen → Modules** das Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` hinzufügen. Für Modul 0.2.23 den Zweig `development` wählen und **Auf Aktualisierung prüfen** anklicken.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.24 aktualisieren.
 
-1. Nach der WLAN-Einrichtung das **Web-Passwort** am ESP setzen. Für die Kopplung muss Beta 0.50.79 oder neuer auf dem Gerät laufen.
-2. In Symcon **ESP-Sprachassistent Discovery** unter **Discovery-Instanzen** öffnen. Das Gerät auswählen und seine Instanz anlegen oder öffnen. Pro ESP eine Instanz verwenden. Bei getrennten Netzen die ESP-IPv4-Adresse manuell eintragen.
-3. Das Web-Passwort in der Geräteinstanz eintragen und die Änderung übernehmen. **ESP koppeln** wählen. Symcon registriert den Webhook automatisch. Nach einigen Sekunden **Kopplung prüfen** wählen. Falls die Rückmeldung ausbleibt, die lokale IPv4-Adresse von Symcon mit HTTP-Port eintragen und nochmals koppeln. Der Standardport ist 3777.
-4. Die normalen Einstellungen wie Standort, Sprache und Lautstärke in der Geräteinstanz ändern. Auf Symcon 7.1 gibt es dafür eine gemeinsame Schaltfläche. Ab Symcon 8.1 werden die Änderungen beim Bearbeiten übernommen. OpenAI- und MCP-Schlüssel im ESP-Webinterface verwalten.
-5. Die **Musikzentrale** in der Visualisierung öffnen. Über **Diesen ESP für die Musikzentrale bevorzugen** kannst du den ESP für die Kachel auswählen. Ohne Auswahl verwendet das Modul die konfigurierte Instanz mit der kleinsten ID. Musikquellen und freigegebene Wiedergabeziele kommen vom ausgewählten ESP.
+### Musikzentrale
 
-Die Kachel setzt Symcon 7.1 oder neuer voraus und läuft auch mit der bisherigen Musik-Webschnittstelle ab Beta 0.40.4. Kopplung und Gerätekonfiguration verwenden die lokale HTTP-Verbindung und brauchen die private IPv4-Adresse von Symcon.
+1. Im Objektbaum einmal die Instanz **Musikzentrale** anlegen.
+2. **Musikserver und Player suchen** wählen. Gefundene Plex- oder LMS-Server auswählen, Zugangsdaten eintragen und **Speichern und Verbindung prüfen** wählen. Bei Bedarf lokale Serveradressen manuell eintragen. LMS-Player werden nach dem Verbinden mit dem Server erkannt. Radio Browser ist bereits als Quelle verfügbar.
+3. Die gewünschten Sonos-, LMS- oder Bose-SoundTouch-Player unter **Player freigeben** freigeben. Bei Sonos und Bose kann bei Bedarf die Geräte-IP direkt angegeben werden.
+4. In der Visualisierung die **Musikzentrale** öffnen und gewünschte Quellen und Ausgaben wählen. Bei Symcon-Kacheln, die du früher manuell platziert hast, kannst du die neue Instanz als Kachel auswählen.
+
+Die Musikzentrale sucht und steuert direkt vom Symcon-Server aus. Für diese Funktionen kann der ESP ausgeschaltet bleiben. Der ausgewählte Player muss den Audiostream im Netzwerk erreichen können. Bei geschütztem LMS dient ein Player desselben Servers als Ausgabe. Bose SoundTouch verwendet eine direkte HTTP-Quelle und wird einzeln angesteuert. Sonos und LMS unterstützen ihre jeweiligen Gruppen. Bei Plex enthalten direkte Dateilinks zum ausgewählten Player den Plex-Token. Die Kachel selbst erhält weder Dateilinks noch Zugangsdaten.
+
+### ESP-Geräte und gemeinsame Standards
+
+Nach der WLAN-Einrichtung das **Web-Passwort** am ESP setzen. Die ESP-Discovery unter **Discovery-Instanzen** öffnen und die Geräteinstanz anlegen oder öffnen. Dort das Web-Passwort übernehmen, den **ESP koppeln** und nach einigen Sekunden die **Kopplung prüfen**. Dafür braucht das Gerät Beta 0.50.79 oder neuer.
+
+Unter **OpenAI und MCP** kannst du pro gekoppeltem ESP die MCP-Adresse und neue Zugangsschlüssel eingeben. Symcon überträgt die Werte über die ESP-Webschnittstelle im lokalen Netz. Leere Schlüsselfelder behalten die gespeicherten Werte. Einen vorhandenen MCP-Token beim Betreiber der Symcon-Installation beziehen und manuell eintragen.
+
+Unter **Standards für neue ESP-Lautsprecher** kann die Musikzentrale die allgemeinen Einstellungen eines gekoppelten ESP als Vorlage speichern. Gemeinsame Zugangsdaten lassen sich dort separat hinterlegen. Neue ESPs mit aktivierter Option übernehmen diese Werte bei der ersten bestätigten Kopplung. Gerätename, Raum, Lautstärke der laufenden Wiedergabe und zugewiesener Sprachausgabe-Player werden individuell konfiguriert. Bestehende ESPs können die Standards ausdrücklich über ihre Geräteinstanz übernehmen.
+
+Die Sprachsteuerung am ESP nutzt weiterhin dessen eigene Musik-Konfiguration. Ohne eingerichtete Musikzentrale steht die ESP-Musikkachel wie zuvor zur Verfügung.
 
 ## Bedienung
 
 - Eine oder mehrere Suchquellen speichern und die Suche bei Bedarf auf Interpret, Album, Titel oder Radiosender eingrenzen. Interpret und Album öffnen die nächste Ebene. Alben und Interpreten lassen sich auch zufällig abspielen.
 - Freigegebene Ausgaben eines Systems auswählen. Die Firmware prüft die Gruppierung und führt die Wiedergabe aus.
-- **Aktuelle Wiedergabe** steht oben. Die sichtbare Kachel liest ab Firmware Beta 0.50.24 den zuletzt vom ESP empfangenen Wiedergabestatus im Sekundentakt. Ältere Firmware-Versionen werden alle fünf Sekunden abgefragt. Ab Beta 0.50.25 erscheinen laufende Sonos- und LMS-Gruppen gemeinsam. «Lautsprecher und Lautstärken» öffnet die Raumwahl und die Einzelregler. In der Trefferliste einen Eintrag auswählen und über die gemeinsamen Schaltflächen abspielen.
-- Die Kachel zeigt ab Firmware Beta 0.50.4 verfügbare Cover unter **Aktuelle Wiedergabe**. Solange der ESP ein aktives Gespräch meldet, wartet sie mit neuen Cover-Anfragen an den ESP. Ab Beta 0.50.5 stehen Lautstärke und Wiedergabebefehle direkt beim jeweiligen freigegebenen Gerät, auch bei Wiedergabe aus einer anderen App. Bei Sonos und LMS betrifft der Transport die angezeigte Gruppe, wenn alle zugehörigen Geräte freigegeben sind.
+- **Aktuelle Wiedergabe** steht oben. Die Musikzentrale fragt aktive Player regelmässig ab, auch wenn die Wiedergabe in einer anderen App gestartet wurde. Sonos- und LMS-Gruppen erscheinen gemeinsam. «Lautsprecher und Lautstärken» öffnet die Raumwahl und die Einzelregler. In der Trefferliste kann die Wiedergabe direkt beim Treffer gestartet werden.
+- Verfügbare Albumcover erscheinen unter **Aktuelle Wiedergabe**. Bei Sonos und LMS betrifft der Transport die angezeigte Gruppe, wenn alle zugehörigen Geräte freigegeben sind. Die Gruppenlautstärke kann auf den leisesten Player angeglichen werden.
 - Ein Klick aufs Cover öffnet die Detailansicht für diesen Lautsprecher über die ganze Kachel. Das Schliesskreuz oder Escape führt zurück zur Übersicht.
 - **Alles** zeigt die Treffer nach Alben, Interpreten, Titeln und Radiosendern. **Mehr anzeigen** öffnet die gewählte Rubrik und lädt dort weitere Treffer nach.
 
-Für Symcon-Skripte stehen `ESPVOICE_PlayRadio($InstanzID)` und `ESPVOICE_ControlPlayback($InstanzID, 'stop')` zur Verfügung. Weitere Steuerbefehle sind `pause`, `resume`, `previous` und `next`.
+Für Symcon-Skripte stehen `MUSIKZENTRALE_PlayRadio($InstanzID)` und `MUSIKZENTRALE_ControlPlayback($InstanzID, 'stop')` zur Verfügung. Weitere Steuerbefehle sind `pause`, `resume`, `previous` und `next`.
 
 Die drei Zweige betreffen die Modulverteilung. Firmware-BINs und der OTA-Kanal werden separat bereitgestellt.

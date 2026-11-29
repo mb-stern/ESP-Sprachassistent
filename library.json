@@ -1,12 +1,12 @@
 {
   "id": "{57C711D9-7650-4667-84BD-63649BA19D69}",
-  "name": "ESP Sprachassistent",
+  "name": "Symcon Sprache und Musik",
   "author": "Stefan Künzli",
   "url": "https://github.com/mb-stern/ESP-Sprachassistent",
   "compatibility": {
     "version": "7.1"
   },
-  "version": "0.2.23",
-  "build": 25,
-  "date": 1795945648
+  "version": "0.2.24",
+  "build": 26,
+  "date": 1795946410
 }

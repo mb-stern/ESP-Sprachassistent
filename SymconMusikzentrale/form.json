@@ -1,0 +1,38 @@
+{
+  "elements": [
+    {"type":"ValidationTextBox","name":"SearchInterface","caption":"Lokale IPv4-Schnittstelle für die LAN-Suche (optional)"}
+  ],
+  "actions": [
+    {"type":"Button","caption":"Musikserver und Player suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"},
+    {"type":"ExpansionPanel","caption":"Musikserver","items":[
+      {"type":"Select","name":"DiscoveredServer","caption":"Gefundener Musikserver","options":[],"onChange":"MUSIKZENTRALE_ChooseMusicServer($id, $DiscoveredServer);"},
+      {"type":"Select","name":"Provider","caption":"Servertyp","options":[{"caption":"Plex","value":"plex"},{"caption":"LMS","value":"lms"}],"value":"lms"},
+      {"type":"ValidationTextBox","name":"ServerUrl","caption":"Lokale Serveradresse mit Port"},
+      {"type":"ValidationTextBox","name":"ServerName","caption":"Name des Musikservers"},
+      {"type":"PasswordTextBox","name":"PlexToken","caption":"Plex-Token"},
+      {"type":"ValidationTextBox","name":"LmsUser","caption":"LMS-Benutzer (optional)"},
+      {"type":"PasswordTextBox","name":"LmsPassword","caption":"LMS-Passwort (optional)"},
+      {"type":"Select","name":"SavedServer","caption":"Eingerichteter Server","options":[]},
+      {"type":"Button","caption":"Speichern und Verbindung prüfen","onClick":"echo MUSIKZENTRALE_SaveMusicServer($id, $Provider, $ServerUrl, $ServerName, $PlexToken, $LmsUser, $LmsPassword);"},
+      {"type":"Button","caption":"Gewählten Serverzugang löschen","onClick":"echo MUSIKZENTRALE_DeleteMusicServer($id, $SavedServer);"},
+      {"type":"Label","caption":"Radio Browser ist bereits als Quelle verfügbar. Leere Zugangsfelder behalten gespeicherte Werte."}
+    ]},
+    {"type":"ExpansionPanel","caption":"Player freigeben","items":[
+      {"type":"ValidationTextBox","name":"PlayerIp","caption":"Sonos- oder Bose-IPv4-Adresse (optional)"},
+      {"type":"Button","caption":"Player an dieser Adresse suchen","onClick":"echo MUSIKZENTRALE_AddPlayer($id, $PlayerIp);"},
+      {"type":"Select","name":"Player","caption":"Gefundener Player","options":[]},
+      {"type":"Button","caption":"Freigeben","onClick":"echo MUSIKZENTRALE_SetPlayerAllowed($id, $Player, true);"},
+      {"type":"Button","caption":"Freigabe aufheben","onClick":"echo MUSIKZENTRALE_SetPlayerAllowed($id, $Player, false);"}
+    ]},
+    {"type":"ExpansionPanel","caption":"Standards für neue ESP-Lautsprecher","items":[
+      {"type":"Label","caption":"Bei der ersten Kopplung übernehmen neue ESPs auf Wunsch diese Standards. Gerätename und Raum bleiben individuell."},
+      {"type":"Select","name":"DefaultSpeaker","caption":"Einstellungen von einem gekoppelten ESP übernehmen","options":[{"caption":"Geräteeinstellungen beibehalten","value":0}],"value":0},
+      {"type":"ValidationTextBox","name":"DefaultMcpAddress","caption":"Gemeinsame MCP-Adresse (optional)"},
+      {"type":"PasswordTextBox","name":"DefaultMcpToken","caption":"Gemeinsamer MCP-Token (optional)"},
+      {"type":"PasswordTextBox","name":"DefaultOpenAI","caption":"Gemeinsamer OpenAI-Schlüssel (optional)"},
+      {"type":"CheckBox","name":"ClearDefaultCredentials","caption":"Gemeinsame Zugangsdaten für neue Geräte löschen"},
+      {"type":"Label","name":"DefaultsConfigured","caption":""},
+      {"type":"Button","caption":"Standards speichern","onClick":"echo MUSIKZENTRALE_SaveSpeakerDefaults($id, (int) $DefaultSpeaker, $DefaultMcpAddress, $DefaultMcpToken, $DefaultOpenAI, $ClearDefaultCredentials);"}
+    ]}
+  ]
+}
