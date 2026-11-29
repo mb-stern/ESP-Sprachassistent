@@ -317,7 +317,8 @@ class ESPSprachassistent extends IPSModule
         }
     }
 
-    protected function ProcessHookData($JSONString = '')
+    // Symcon's generated HookInstance calls this through a parameterless override.
+    protected function ProcessHookData()
     {
         $token = $this->ReadAttributeString('LinkToken');
         $paths = array_map(static fn ($path) => parse_url((string) $path, PHP_URL_PATH),
