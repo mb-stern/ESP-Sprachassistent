@@ -19,7 +19,7 @@ import pyatv
 from pyatv.const import DeviceState, Protocol
 from pyatv.interface import MediaMetadata
 from pyatv.protocols import raop
-from pyatv.protocols.raop import stream_client, timing
+from pyatv.protocols.raop import audio_source, stream_client, timing
 from pyatv.protocols.raop.protocols import TimingServer
 from pyatv.protocols.raop.protocols import airplayv2
 from pyatv.support.http import decode_bplist_from_body
@@ -28,8 +28,9 @@ from yarl import URL
 
 
 ARTWORK_LIMIT = 512 * 1024
-SENDER_PROTOCOL = 2
+SENDER_PROTOCOL = 3
 SONOS_TIMING = ContextVar('sonos_timing', default=None)
+TRACK_OFFSET = ContextVar('track_offset', default=0)
 
 
 class SonosTimingServer(TimingServer):
@@ -71,6 +72,20 @@ class SonosAirPlayV2(airplayv2.AirPlayV2):
         return await super().send_audio_packet(transport, rtp_header, audio)
 
 
+class ResumableFileSource(audio_source.FileSource):
+    @classmethod
+    async def open(cls, filename, sample_rate, channels, sample_size):
+        source = await super().open(filename, sample_rate, channels, sample_size)
+        frame_size = channels * sample_size
+        source.pos = min(len(source.samples), TRACK_OFFSET.get() * sample_rate * frame_size)
+        source.start_position = source.pos
+        return source
+
+    @property
+    def duration(self):
+        return round((len(self.samples) - self.start_position) / (self.sample_size * self.channels * self.sample_rate))
+
+
 def alac_stereo_frame(audio):
     # pyatv supplies big-endian 16-bit interleaved stereo. Write an ALAC channel
     # pair with an explicit frame count and the uncompressed samples.
@@ -87,6 +102,7 @@ def install_sonos_timing():
     raop.RtspSession = SonosRtspSession
     stream_client.TimingServer = SonosTimingServer
     airplayv2.AirPlayV2 = SonosAirPlayV2
+    audio_source.FileSource = ResumableFileSource
 
 
 class AirPlaySender:
@@ -96,6 +112,8 @@ class AirPlaySender:
         self.tracks = []
         self.source = {}
         self.position = 0
+        self.offset = 0
+        self.paused = False
         self.atv = None
         self.task = None
         self.failure = ''
@@ -128,6 +146,7 @@ class AirPlaySender:
 
     def launch(self):
         self.failure = ''
+        self.paused = False
         self.task = asyncio.create_task(self.play())
 
     async def play(self):
@@ -143,6 +162,7 @@ class AirPlaySender:
                     await self.atv.stream.stream_file(item['url'], metadata=metadata)
                 else:
                     await self.play_track(item, metadata)
+                self.offset = 0
                 self.position += 1
         except asyncio.CancelledError:
             raise
@@ -226,7 +246,31 @@ class AirPlaySender:
                     if not artwork.done():
                         artwork.cancel()
                         await asyncio.gather(artwork, return_exceptions=True)
-            await self.atv.stream.stream_file(str(path), metadata=metadata)
+            offset = TRACK_OFFSET.set(self.offset)
+            try:
+                await self.atv.stream.stream_file(str(path), metadata=metadata)
+            finally:
+                TRACK_OFFSET.reset(offset)
+
+    async def pause(self):
+        if self.paused:
+            return
+        task = self.task
+        if task is None or task.done() or self.position >= len(self.tracks):
+            raise ValueError('Auf diesem AirPlay-Empfänger läuft keine Wiedergabe der Musikzentrale.')
+        index = self.position
+        item = self.tracks[index]
+        position = self.offset
+        if self.atv is not None and item.get('kind') != 'station':
+            playback = await self.atv.metadata.playing()
+            if playback.device_state == DeviceState.Playing:
+                position += max(0, playback.position or 0)
+        if task.done() or self.position != index:
+            raise ValueError('Der AirPlay-Titel hat inzwischen gewechselt.')
+        await self.stop()
+        self.position = index
+        self.offset = position
+        self.paused = True
 
     async def dispatch(self, action, data):
         if action == 'ping':
@@ -243,6 +287,7 @@ class AirPlaySender:
                 await self.resolve(recipient, data['address'])
                 await self.stop()
                 self.recipient, self.tracks, self.position = recipient, tracks, 0
+                self.offset = 0
                 self.source = data.get('source', {})
                 self.volume = data.get('initial_volume')
                 self.sonos = data.get('sonos') is True
@@ -255,6 +300,10 @@ class AirPlaySender:
             if action == 'stop':
                 await self.stop()
                 self.failure = ''
+                self.paused = False
+                self.offset = 0
+            elif action == 'pause':
+                await self.pause()
             elif action in ('next', 'previous', 'start'):
                 step = {'next':1, 'previous':-1, 'start':0}[action]
                 position = self.position + step
@@ -262,6 +311,8 @@ class AirPlaySender:
                     raise ValueError('Kein weiterer Titel der AirPlay-Wiedergabeliste.')
                 await self.stop()
                 self.position = position
+                if action != 'start' or not self.paused:
+                    self.offset = 0
                 self.volume = data.get('initial_volume', self.volume)
                 self.launch()
             elif action == 'volume':
@@ -274,12 +325,12 @@ class AirPlaySender:
             return {'ok':True}
 
     async def status(self, recipient):
-        if recipient != self.recipient or self.task is None:
+        if recipient != self.recipient or (self.task is None and not self.paused):
             return {'state':'stopped'}
-        if self.task.done():
+        if self.task is not None and self.task.done():
             return {'state':'error', 'playback_error':self.failure} if self.failure else {'state':'stopped'}
         item = self.tracks[self.position]
-        state = 'buffering'
+        state = 'paused' if self.paused else 'buffering'
         volume = None
         atv = self.atv
         if atv is not None:
@@ -316,7 +367,7 @@ async def main(folder):
         return web.json_response(result)
 
     async def idle_timeout():
-        while sender.atv is not None or time.monotonic() - sender.last_request < 90:
+        while sender.atv is not None or sender.paused or time.monotonic() - sender.last_request < 90:
             await asyncio.sleep(5)
 
     app = web.Application(client_max_size=262144)

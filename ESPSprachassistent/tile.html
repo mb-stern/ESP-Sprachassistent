@@ -477,7 +477,7 @@ function roomDescription(item) {
     const metadataKey = value => value.normalize('NFKC').trim().toLocaleLowerCase('de-CH')
         .replace(/\s*[-–—]\s*/g, ' - ').replace(/\s+/g, ' ');
     const distinct = new Map();
-    for (const value of [item.station, item.title, item.artist, item.album]) {
+    for (const value of [item.playback_source === 'airplay' ? 'AirPlay' : '', item.station, item.title, item.artist, item.album]) {
         const text = String(value ?? '').trim();
         const key = metadataKey(text);
         if (key && !distinct.has(key)) distinct.set(key, text);

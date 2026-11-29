@@ -192,6 +192,7 @@ final class MusicPlayers
         }
         $uri = MusicNetwork::node($position, 'TrackURI');
         if (str_starts_with($uri, 'x-sonos-htastream:')) return $row + ['title' => 'TV', 'uri' => $uri];
+        if (preg_match('/\A(?:x-sonos-vli|x-sonos-airplay):/i', $uri)) $row['playback_source'] = 'airplay';
         $raw = MusicNetwork::node($position, 'TrackMetaData');
         if ($raw === '' || $raw === 'NOT_IMPLEMENTED') return $row;
         try {
