@@ -20,12 +20,15 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-1. In Symcon unter **Kern-Instanzen → Modules** das Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` hinzufügen. Für Entwicklungsstände in der Modulverwaltung den Zweig `development` wählen, für Vorabtests `beta`, für freigegebene Versionen `main`.
-2. Für die automatische Gerätesuche auf `development` **ESP-Sprachassistent Discovery** unter **Discovery-Instanzen** hinzufügen. Mit ESP-Firmware ab 0.40.5 im selben lokalen Netz zeigt sie Name, Raum, IP und Version. Einen Lautsprecher auswählen und seine Instanz anlegen. Alternativ im Objektbaum eine Instanz **ESP-Sprachassistent** anlegen. Pro ESP eine Instanz verwenden.
-3. Die lokale Webadresse des Lautsprechers und bei Bedarf sein Web-Passwort eintragen. Einstellungen übernehmen und **Gespeicherte Verbindung prüfen** anklicken.
-4. Die Instanz in der Kachelvisualisierung öffnen. Musikquellen und externe Wiedergabeziele zuerst im ESP-Webinterface einrichten und freigeben.
+In Symcon unter **Kern-Instanzen → Modules** das Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` hinzufügen. Für Modul 0.2.23 den Zweig `development` wählen und **Auf Aktualisierung prüfen** anklicken.
 
-Die Kachelvisualisierung setzt Symcon 7.1 oder neuer und die Musik-Webschnittstelle der Firmware Beta 0.40.4 oder neuer voraus. Symcon muss die lokale ESP-Adresse erreichen. Bei einer HTTP-Adresse wird auch das optionale Web-Passwort per HTTP-Basic-Anmeldung im lokalen Netz verwendet.
+1. Nach der WLAN-Einrichtung das **Web-Passwort** am ESP setzen. Für die Kopplung muss Beta 0.50.79 oder neuer auf dem Gerät laufen.
+2. In Symcon **ESP-Sprachassistent Discovery** unter **Discovery-Instanzen** öffnen. Das Gerät auswählen und seine Instanz anlegen oder öffnen. Pro ESP eine Instanz verwenden. Bei getrennten Netzen die ESP-IPv4-Adresse manuell eintragen.
+3. Das Web-Passwort in der Geräteinstanz eintragen und die Änderung übernehmen. **ESP koppeln** wählen. Symcon registriert den Webhook automatisch. Nach einigen Sekunden **Kopplung prüfen** wählen. Falls die Rückmeldung ausbleibt, die lokale IPv4-Adresse von Symcon mit HTTP-Port eintragen und nochmals koppeln. Der Standardport ist 3777.
+4. Die normalen Einstellungen wie Standort, Sprache und Lautstärke in der Geräteinstanz ändern. Auf Symcon 7.1 gibt es dafür eine gemeinsame Schaltfläche. Ab Symcon 8.1 werden die Änderungen beim Bearbeiten übernommen. OpenAI- und MCP-Schlüssel im ESP-Webinterface verwalten.
+5. Die **Musikzentrale** in der Visualisierung öffnen. Über **Diesen ESP für die Musikzentrale bevorzugen** kannst du den ESP für die Kachel auswählen. Ohne Auswahl verwendet das Modul die konfigurierte Instanz mit der kleinsten ID. Musikquellen und freigegebene Wiedergabeziele kommen vom ausgewählten ESP.
+
+Die Kachel setzt Symcon 7.1 oder neuer voraus und läuft auch mit der bisherigen Musik-Webschnittstelle ab Beta 0.40.4. Kopplung und Gerätekonfiguration verwenden die lokale HTTP-Verbindung und brauchen die private IPv4-Adresse von Symcon.
 
 ## Bedienung
 

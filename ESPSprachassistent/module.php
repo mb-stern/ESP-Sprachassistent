@@ -6,6 +6,8 @@ class ESPSprachassistent extends IPSModule
 {
     private const KINDS = ['artist', 'album', 'track', 'station'];
     private const CONTROLS = ['pause', 'resume', 'stop', 'previous', 'next'];
+    private const MODULE = '{AC4EC68E-0577-4D25-B53E-C43E9857FC74}';
+    private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
 
     public function Create()
     {
@@ -13,22 +15,442 @@ class ESPSprachassistent extends IPSModule
         $this->RegisterPropertyString('Address', '');
         $this->RegisterPropertyString('DeviceID', '');
         $this->RegisterPropertyString('WebPassword', '');
-        $this->SetVisualizationType(
-            defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1
-        );
+        $this->RegisterPropertyString('SymconAddress', '');
+        $this->RegisterPropertyBoolean('PreferredMusicTile', false);
+        $this->RegisterAttributeString('LinkDevice', '');
+        $this->RegisterAttributeString('LinkToken', '');
+        $this->RegisterAttributeInteger('LinkSeen', 0);
+        $this->RegisterTimer('MusicTile', 0, 'ESPVOICE_RefreshMusicTile($_IPS["TARGET"]);');
     }
 
     public function ApplyChanges()
     {
         parent::ApplyChanges();
-        $this->SetVisualizationType(
-            defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1
-        );
+        $this->RegisterMessage(0, IPS_KERNELSTARTED);
+        if (IPS_GetKernelRunlevel() === KR_READY) {
+            $this->RestoreLinkHook();
+            $this->RefreshMusicTile();
+            $this->SetTimerInterval('MusicTile', 5000);
+        }
+    }
+
+    public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
+    {
+        if ($Message === IPS_KERNELSTARTED) {
+            $this->ApplyChanges();
+        }
+    }
+
+    public function Destroy()
+    {
+        if (!IPS_InstanceExists($this->InstanceID) && IPS_GetKernelRunlevel() === KR_READY &&
+            $this->ReadAttributeString('LinkToken') !== '') {
+            try {
+                $this->UpdateLinkHook(false);
+            } catch (RuntimeException $error) {
+                $this->SendDebug('Webhook', $error->getMessage(), 0);
+            }
+        }
+        parent::Destroy();
+    }
+
+    private function MusicTileOwner(): int
+    {
+        $ids = IPS_GetInstanceListByModuleID(self::MODULE);
+        sort($ids, SORT_NUMERIC);
+        $first = 0;
+        foreach ($ids as $id) {
+            if (trim((string) IPS_GetProperty($id, 'Address')) === '') {
+                continue;
+            }
+            if (@IPS_GetProperty($id, 'PreferredMusicTile')) {
+                return $id;
+            }
+            $first = $first ?: $id;
+        }
+        return $first;
+    }
+
+    public function RefreshMusicTile(): void
+    {
+        $type = $this->MusicTileOwner() === $this->InstanceID
+            ? (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1)
+            : 0;
+        if ($this->GetBuffer('MusicTileType') !== (string) $type) {
+            $this->SetVisualizationType($type);
+            $this->SetBuffer('MusicTileType', (string) $type);
+        }
     }
 
     public function GetVisualizationTile(): string
     {
-        return file_get_contents(__DIR__ . '/tile.html');
+        return $this->MusicTileOwner() === $this->InstanceID ? file_get_contents(__DIR__ . '/tile.html') : '';
+    }
+
+    private function LinkPath(): string
+    {
+        return '/hook/esp-voice-' . $this->InstanceID;
+    }
+
+    private function LinkUrl(): string
+    {
+        $base = trim($this->ReadPropertyString('SymconAddress'));
+        if ($base === '') {
+            $socket = @stream_socket_client('udp://' . $this->Ip() . ':80', $errno, $message, 1);
+            if ($socket !== false) {
+                $base = (string) stream_socket_get_name($socket, false);
+                fclose($socket);
+                $base = explode(':', $base, 2)[0];
+            }
+        }
+        if (!preg_match('~\A(?:http://)?([0-9.]+)(?::([1-9][0-9]{0,4}))?/?\z~', $base, $match)) {
+            throw new RuntimeException('Bitte die lokale IPv4-Adresse und den HTTP-Port von Symcon hinterlegen.');
+        }
+        $ip = $match[1];
+        $port = (int) ($match[2] ?? 3777);
+        $private = preg_match('~\A(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)~', $ip);
+        if (!$private || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || $port > 65535) {
+            throw new RuntimeException('Der Webhook benötigt eine private IPv4-Adresse und einen gültigen HTTP-Port.');
+        }
+        return 'http://' . $ip . ':' . $port . $this->LinkPath();
+    }
+
+    private function UpdateLinkHook(bool $add): void
+    {
+        $controller = IPS_GetInstanceListByModuleID(self::WEBHOOK_CONTROL)[0] ?? 0;
+        if (!$controller || !IPS_SemaphoreEnter('ESPVoiceWebhookConfig', 3000)) {
+            throw new RuntimeException('Symcon-Webhooks sind gerade nicht verfügbar.');
+        }
+        try {
+            $hooks = json_decode(IPS_GetProperty($controller, 'Hooks'), true);
+            if (!is_array($hooks)) {
+                throw new RuntimeException('Die Webhook-Konfiguration konnte nicht gelesen werden.');
+            }
+            $path = $this->LinkPath();
+            foreach ($hooks as $index => $hook) {
+                if (($hook['Hook'] ?? '') !== $path) {
+                    continue;
+                }
+                if ((int) ($hook['TargetID'] ?? 0) !== $this->InstanceID) {
+                    throw new RuntimeException('Dieser Webhook-Pfad ist bereits vergeben.');
+                }
+                if ($add) {
+                    return;
+                }
+                unset($hooks[$index]);
+            }
+            if ($add) {
+                $hooks[] = ['Hook' => $path, 'TargetID' => $this->InstanceID];
+            }
+            IPS_SetProperty($controller, 'Hooks', json_encode(array_values($hooks), JSON_THROW_ON_ERROR));
+            IPS_ApplyChanges($controller);
+        } finally {
+            IPS_SemaphoreLeave('ESPVoiceWebhookConfig');
+        }
+    }
+
+    private function RestoreLinkHook(): void
+    {
+        if ($this->ReadAttributeString('LinkToken') !== '') {
+            try {
+                $this->UpdateLinkHook(true);
+            } catch (RuntimeException $error) {
+                $this->SendDebug('Webhook', $error->getMessage(), 0);
+            }
+        }
+    }
+
+    private function DeviceStatus(): array
+    {
+        $status = $this->Api('/api/status', null, 3);
+        $device = $status['symcon_link']['device_id'] ?? '';
+        if (!is_string($device) || !preg_match('~\A[0-9a-f]{12}\z~', $device)) {
+            throw new RuntimeException('Für die Kopplung und Geräteeinstellungen ist Beta 0.50.79 oder neuer nötig.');
+        }
+        $expected = strtolower(trim($this->ReadPropertyString('DeviceID')));
+        $linked = $this->ReadAttributeString('LinkDevice');
+        if (($expected !== '' && $expected !== $device) || ($linked !== '' && $linked !== $device)) {
+            throw new RuntimeException('Die gespeicherte Adresse gehört zu einem anderen ESP-Lautsprecher.');
+        }
+        return $status;
+    }
+
+    public function PairDevice(): string
+    {
+        try {
+            if ($this->ReadPropertyString('WebPassword') === '') {
+                throw new RuntimeException('Bitte zuerst am ESP ein Web-Passwort setzen und es hier speichern.');
+            }
+            $status = $this->DeviceStatus();
+            if (!($status['web_password_set'] ?? false)) {
+                throw new RuntimeException('Bitte zuerst am ESP ein Web-Passwort setzen.');
+            }
+            $device = $status['symcon_link']['device_id'];
+            $url = $this->LinkUrl();
+            $this->UpdateLinkHook(true);
+            $token = $this->ReadAttributeString('LinkToken') ?: bin2hex(random_bytes(32));
+            $this->WriteAttributeString('LinkToken', $token);
+            $this->WriteAttributeString('LinkDevice', $device);
+            $this->WriteAttributeInteger('LinkSeen', 0);
+            $this->Api('/api/symcon-link', ['url' => $url, 'token' => $token, 'device_id' => $device], 5);
+            return 'Webhook angelegt. Der ESP prüft die Verbindung. Nach einigen Sekunden «Kopplung prüfen» wählen.';
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+    }
+
+    protected function ProcessHookData($JSONString = '')
+    {
+        $token = $this->ReadAttributeString('LinkToken');
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' ||
+            ($_SERVER['REQUEST_URI'] ?? '') !== $this->LinkPath() ||
+            (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 256 || $token === '' ||
+            !hash_equals($token, (string) ($_SERVER['HTTP_X_ESP_LINK'] ?? ''))) {
+            http_response_code(403);
+            return;
+        }
+        $body = file_get_contents('php://input', false, null, 0, 257);
+        if ($body === false || strlen($body) > 256 || !$this->AcceptLinkMessage($body)) {
+            http_response_code(400);
+            return;
+        }
+        http_response_code(204);
+    }
+
+    protected function AcceptLinkMessage(string $body): bool
+    {
+        $message = json_decode($body, true, 4);
+        $device = $this->ReadAttributeString('LinkDevice');
+        if (!is_array($message) || count($message) !== 2 || $device === '' ||
+            ($message['device_id'] ?? '') !== $device || ($message['event'] ?? '') !== 'paired') {
+            return false;
+        }
+        $this->WriteAttributeInteger('LinkSeen', time());
+        return true;
+    }
+
+    private function LinkSummary(array $status): string
+    {
+        $link = $status['symcon_link'];
+        if ($link['checking'] ?? false) {
+            return 'Der ESP prüft den Webhook.';
+        }
+        if ($this->ReadAttributeInteger('LinkSeen') > 0 && ($link['configured'] ?? false)) {
+            return 'Gekoppelt. Symcon hat die Rückmeldung des ESP erhalten.';
+        }
+        if ($this->ReadAttributeString('LinkToken') !== '') {
+            $code = (int) ($link['last_http'] ?? 0);
+            return $code ? sprintf('Der Webhook hat noch keine Kopplung bestätigt (HTTP %d).', $code)
+                : 'Keine Rückmeldung vom ESP. Symcon-Adresse und HTTP-Port prüfen und erneut koppeln.';
+        }
+        return 'Bereit zum Koppeln, sobald das Web-Passwort gespeichert ist.';
+    }
+
+    public function CheckPairing(): string
+    {
+        try {
+            $status = $this->DeviceStatus();
+            if ($this->ReadAttributeInteger('LinkSeen') > 0 && ($status['symcon_link']['configured'] ?? false)) {
+                $this->ReloadForm();
+            }
+            return $this->LinkSummary($status);
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+    }
+
+    private function DeviceSettings(array $status): array
+    {
+        $settings = [];
+        $add = static function (string $key, string $caption, mixed $value, array $field = []) use (&$settings): void {
+            if ($value === null) {
+                return;
+            }
+            $settings[$key] = $field + [
+                'type' => is_bool($value) ? 'CheckBox' : 'ValidationTextBox',
+                'name' => 'DeviceSetting_' . $key, 'caption' => $caption, 'value' => $value
+            ];
+        };
+        $choices = static fn (array $options): array => [
+            'type' => 'Select', 'options' => array_map(
+                static fn ($caption, $value): array => ['caption' => $caption, 'value' => $value],
+                $options, array_keys($options)
+            )
+        ];
+        $number = static fn (int $maximum, string $suffix): array => [
+            'type' => 'NumberSpinner', 'minimum' => 0, 'maximum' => $maximum, 'suffix' => $suffix,
+        ];
+
+        $add('device_name', 'Gerätename', $status['symcon']['device_name'] ?? null);
+        $add('room', 'Raum', $status['symcon']['room'] ?? null);
+        $add('location', 'Standort', $status['assistant']['location'] ?? null);
+        $add('timezone', 'Zeitzone', $status['assistant']['timezone'] ?? null, $choices(
+            array_combine($status['timezones'] ?? [], $status['timezones'] ?? [])
+        ));
+        $add('voice', 'Stimme', $status['assistant']['voice'] ?? null, $choices(
+            array_combine($status['voices'] ?? [], $status['voices'] ?? [])
+        ));
+        $add('web_search', 'Websuche erlauben', $status['assistant']['web_search'] ?? null);
+        $add('auto_memory', 'Automatische Erinnerungen', $status['assistant']['auto_memory'] ?? null);
+        $add('idle_seconds', 'Gesprächsnachlauf', $status['idle_seconds'] ?? null, $number(60, 's'));
+        $add('volume', 'ESP-Lautstärke', $status['volume'] ?? null, $number(100, '%'));
+        $add('speech_volume', 'Sprachlautstärke am ESP', $status['speech_volume'] ?? null, $number(100, '%'));
+        $add('sonos_speech_volume', 'Sprachlautstärke externer Player', $status['sonos_speech_volume'] ?? null, $number(100, '%'));
+        $add('gain', 'Mikrofonverstärkung', $status['gain'] ?? null, $choices(
+            array_combine([0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 36],
+                ['0 dB', '3 dB', '6 dB', '9 dB', '12 dB', '15 dB', '18 dB', '21 dB', '24 dB', '27 dB', '30 dB', '36 dB'])
+        ));
+        $add('automatic_gain', 'Automatische Mikrofonverstärkung', $status['microphone']['automatic'] ?? null);
+        $add('enabled', 'Aktivierungswort einschalten', $status['wake']['enabled'] ?? null);
+        $add('coordinate', 'Mit anderen ESP-Lautsprechern abstimmen', $status['wake']['coordinate'] ?? null);
+        $add('sensitivity', 'Empfindlichkeit des Aktivierungsworts', $status['wake']['sensitivity'] ?? null, $number(100, '%'));
+        $add('wake_tone', 'Quittierton', $status['wake']['wake_tone'] ?? null);
+        $add('noise_guard_mode', 'Sprachprüfung', $status['wake']['noise_guard_mode'] ?? null, $choices([0 => 'Aus', 4 => 'OpenAI']));
+
+        $targets = ['esp' => 'Dieser ESP-Lautsprecher'];
+        $voiceOutput = 'esp';
+        foreach ($status['music_targets']['targets'] ?? [] as $target) {
+            if (!($target['allowed'] ?? false) || !in_array($target['provider'] ?? '', ['sonos', 'lms', 'bose'], true)) {
+                continue;
+            }
+            $targets[$target['id']] = $target['name'];
+            if ($target['voice_output'] ?? false) {
+                $voiceOutput = $target['id'];
+            }
+        }
+        $add('voice_output', 'Sprachantwort ausgeben auf', isset($status['music_targets']) ? $voiceOutput : null, $choices($targets));
+        return $settings;
+    }
+
+    public function GetConfigurationForm(): string
+    {
+        $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
+        $owner = $this->MusicTileOwner();
+        if ($owner > 0) {
+            $form['elements'][] = [
+                'type' => 'Label', 'caption' => $owner === $this->InstanceID
+                    ? 'Diese Instanz stellt die Musikzentrale bereit.'
+                    : 'Musikzentrale über Instanz ' . $owner . '.'
+            ];
+        }
+        if (trim($this->ReadPropertyString('Address')) === '') {
+            return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        }
+        try {
+            $status = $this->DeviceStatus();
+            $form['actions'][] = ['type' => 'Label', 'name' => 'LinkStatus', 'caption' => $this->LinkSummary($status)];
+            if ($this->ReadAttributeInteger('LinkSeen') > 0 && ($status['symcon_link']['configured'] ?? false)) {
+                $fields = [];
+                $formValues = [];
+                $autoSave = version_compare(IPS_GetKernelVersion(), '8.1', '>=');
+                foreach ($this->DeviceSettings($status) as $key => $field) {
+                    $value = '$' . $field['name'];
+                    $formValues[] = "'" . $key . "' => " . $value;
+                    if ($autoSave) {
+                        $field['onChange'] = "ESPVOICE_SaveDeviceSettings(\$id, json_encode(['$key' => $value]));";
+                    }
+                    $fields[] = $field;
+                }
+                if (!$autoSave) {
+                    $fields[] = [
+                        'type' => 'Button', 'caption' => 'Geräteeinstellungen übernehmen',
+                        'onClick' => 'ESPVOICE_SaveDeviceSettings($id, json_encode([' . implode(', ', $formValues) . ']));'
+                    ];
+                }
+                $fields[] = ['type' => 'Label', 'name' => 'DeviceSettingsStatus', 'caption' => ''];
+                $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'ESP-Geräteeinstellungen', 'items' => $fields];
+            }
+        } catch (RuntimeException $error) {
+            $form['actions'][] = ['type' => 'Label', 'name' => 'LinkStatus', 'caption' => $error->getMessage()];
+        }
+        return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    public function SaveDeviceSettings(string $json): void
+    {
+        $fields = [];
+        $pending = [];
+        try {
+            $status = $this->DeviceStatus();
+            if ($this->ReadAttributeInteger('LinkSeen') <= 0 ||
+                !($status['web_password_set'] ?? false) || !($status['symcon_link']['configured'] ?? false)) {
+                throw new RuntimeException('Bitte den ESP zuerst koppeln.');
+            }
+            $fields = $this->DeviceSettings($status);
+            $changes = strlen($json) <= 4096 ? json_decode($json, true, 4) : null;
+            if (!is_array($changes) || array_diff_key($changes, $fields) !== []) {
+                throw new RuntimeException('Unbekannte Geräteeinstellung.');
+            }
+            foreach ($changes as $key => $value) {
+                $field = $fields[$key];
+                $old = $field['value'];
+                $valid = match ($field['type']) {
+                    'CheckBox' => is_bool($value),
+                    'NumberSpinner' => is_int($value) && $value >= $field['minimum'] && $value <= $field['maximum'],
+                    'Select' => in_array($value, array_column($field['options'], 'value'), true),
+                    default => is_string($value) && strlen($value) <= 96 && !preg_match('/[\x00-\x1f\x7f]/', $value),
+                };
+                if (!$valid) {
+                    throw new RuntimeException('Ungültiger Wert für «' . $field['caption'] . '».');
+                }
+                if ($value !== $old) {
+                    $pending[$key] = $value;
+                }
+            }
+            $this->ApplyDeviceSettings($pending, $status);
+            $this->UpdateFormField('DeviceSettingsStatus', 'caption', 'Einstellungen am ESP gespeichert.');
+        } catch (RuntimeException $error) {
+            // Refresh rendered values if one request in a batch failed after others succeeded.
+            if ($pending !== []) {
+                try {
+                    $fields = $this->DeviceSettings($this->DeviceStatus());
+                } catch (RuntimeException) {
+                    $fields = [];
+                }
+            }
+            foreach ($fields as $field) {
+                $this->UpdateFormField($field['name'], 'value', $field['value']);
+            }
+            $this->UpdateFormField('DeviceSettingsStatus', 'caption', $error->getMessage());
+        }
+    }
+
+    private function ApplyDeviceSettings(array $changes, array $status): void
+    {
+        $identity = array_intersect_key($changes, array_flip(['device_name', 'room']));
+        if ($identity !== []) {
+            $this->Api('/api/mcp', $identity, 5);
+        }
+        foreach (['location', 'timezone', 'voice', 'web_search', 'auto_memory'] as $key) {
+            if (array_key_exists($key, $changes)) {
+                $this->Api('/api/assistant', ['changes' => [$key => $changes[$key]]], 5);
+            }
+        }
+        foreach (['volume', 'speech_volume', 'sonos_speech_volume'] as $key) {
+            if (isset($changes[$key])) {
+                $this->Api('/api/volume', [$key => $changes[$key]], 5);
+            }
+        }
+        if (isset($changes['idle_seconds'])) {
+            $this->Api('/api/conversation', ['idle_seconds' => $changes['idle_seconds']], 5);
+        }
+        if (isset($changes['gain']) || isset($changes['automatic_gain'])) {
+            $this->Api('/api/preferences', [
+                'gain' => $changes['gain'] ?? $status['gain'],
+                'automatic_gain' => $changes['automatic_gain'] ?? $status['microphone']['automatic']
+            ], 5);
+        }
+        $wake = array_intersect_key($changes, array_flip(['enabled', 'sensitivity', 'coordinate', 'noise_guard_mode']));
+        if ($wake !== []) {
+            $current = array_intersect_key($status['wake'], array_flip(['enabled', 'sensitivity', 'phrase']));
+            $this->Api('/api/wake', $wake + $current, 5);
+        }
+        if (isset($changes['wake_tone'])) {
+            $this->Api('/api/wake', ['wake_tone' => $changes['wake_tone']], 5);
+        }
+        if (isset($changes['voice_output'])) {
+            $this->Api('/api/music/targets', ['action' => 'voice_output', 'target_id' => $changes['voice_output'], 'enabled' => true], 5);
+        }
     }
 
     public function TestConnection(): string
@@ -340,7 +762,7 @@ class ESPSprachassistent extends IPSModule
         return $mime === '' ? '' : 'data:' . $mime . ';base64,' . base64_encode($data);
     }
 
-    private function Api(string $path, ?array $payload = null, int $timeout = 22): array
+    protected function Api(string $path, ?array $payload = null, int $timeout = 22): array
     {
         $ip = $this->Ip();
         if (!function_exists('curl_init')) {
@@ -381,7 +803,7 @@ class ESPSprachassistent extends IPSModule
         }
         if ($code !== 200 || isset($response['error']) || ($response['ok'] ?? true) === false) {
             $detail = $response['error'] ?? $response['message'] ?? null;
-            throw new RuntimeException(is_string($detail) && $detail !== '' ? $detail : 'Die Musikanfrage ist fehlgeschlagen.', $code);
+            throw new RuntimeException(is_string($detail) && $detail !== '' ? $detail : 'Die Anfrage an den ESP ist fehlgeschlagen.', $code);
         }
         return $response;
     }

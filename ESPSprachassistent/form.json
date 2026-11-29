@@ -1,10 +1,13 @@
 {
   "elements": [
     {"type": "ValidationTextBox", "name": "Address", "caption": "Lokale Adresse des ESP-Lautsprechers"},
-    {"type": "PasswordTextBox", "name": "WebPassword", "caption": "Web-Passwort des ESP (optional)"},
-    {"type": "Label", "caption": "Beispiel: http://192.168.1.50. Musikquellen und Ausgabefreigaben werden im Webinterface des ESP eingerichtet."}
+    {"type": "PasswordTextBox", "name": "WebPassword", "caption": "Web-Passwort des ESP"},
+    {"type": "ValidationTextBox", "name": "SymconAddress", "caption": "Lokale Symcon-Adresse für den Webhook (optional)"},
+    {"type": "CheckBox", "name": "PreferredMusicTile", "caption": "Diesen ESP für die Musikzentrale bevorzugen"},
+    {"type": "Label", "caption": "Adresse und Web-Passwort zuerst übernehmen. Die Symcon-Adresse wird automatisch ermittelt. Bei Bedarf IPv4-Adresse und HTTP-Port angeben."}
   ],
   "actions": [
-    {"type": "Button", "caption": "Gespeicherte Verbindung prüfen", "onClick": "echo ESPVOICE_TestConnection($id);"}
+    {"type": "Button", "caption": "ESP koppeln", "onClick": "echo ESPVOICE_PairDevice($id);"},
+    {"type": "Button", "caption": "Kopplung prüfen", "onClick": "echo ESPVOICE_CheckPairing($id);"}
   ]
 }

@@ -71,7 +71,7 @@ class ESPSprachassistentDiscovery extends IPSModule
             $devices = $this->Discover();
             $message = $devices === []
                 ? 'Keine Lautsprecher gefunden. Firmware ab 0.40.5 und dasselbe lokale Netz prüfen.'
-                : count($devices) . ' Lautsprecher gefunden. Wähle einen Eintrag zum Anlegen.';
+                : count($devices) . ' Lautsprecher gefunden. Instanz wählen oder anlegen und dort den ESP koppeln.';
         } catch (Throwable $error) {
             $message = 'Gerätesuche fehlgeschlagen. ' . $error->getMessage();
         } finally {
