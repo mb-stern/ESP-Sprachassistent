@@ -1,9 +1,7 @@
 {
-  "elements": [
-    {"type":"ValidationTextBox","name":"SearchInterface","caption":"Lokale IPv4-Schnittstelle für die LAN-Suche (optional)"}
-  ],
+  "elements": [],
   "actions": [
-    {"type":"Button","caption":"Musikserver und Player suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"},
+    {"type":"Button","caption":"Im lokalen Netz suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"},
     {"type":"ExpansionPanel","caption":"Musikserver","items":[
       {"type":"Select","name":"DiscoveredServer","caption":"Gefundener Musikserver","options":[],"onChange":"MUSIKZENTRALE_ChooseMusicServer($id, $DiscoveredServer);"},
       {"type":"Select","name":"Provider","caption":"Servertyp","options":[{"caption":"Plex","value":"plex"},{"caption":"LMS","value":"lms"}],"value":"lms"},

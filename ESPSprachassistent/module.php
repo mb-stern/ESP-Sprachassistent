@@ -204,12 +204,9 @@ class ESPSprachassistent extends IPSModule
     public function PairDevice(): string
     {
         try {
-            if ($this->ReadPropertyString('WebPassword') === '') {
-                throw new RuntimeException('Bitte zuerst am ESP ein Web-Passwort setzen und es hier speichern.');
-            }
             $status = $this->DeviceStatus();
-            if (!($status['web_password_set'] ?? false)) {
-                throw new RuntimeException('Bitte zuerst am ESP ein Web-Passwort setzen.');
+            if (!($status['web_password_set'] ?? false) && !($status['symcon_link']['physical_confirmation'] ?? false)) {
+                throw new RuntimeException('Die Kopplung ohne Web-Passwort benötigt Beta 0.50.80 oder neuer.');
             }
             $device = $status['symcon_link']['device_id'];
             $url = $this->LinkUrl();
@@ -221,7 +218,10 @@ class ESPSprachassistent extends IPSModule
             $this->WriteAttributeString('LinkToken', $token);
             $this->WriteAttributeString('LinkDevice', $device);
             $this->WriteAttributeInteger('LinkSeen', 0);
-            $this->Api('/api/symcon-link', ['url' => $url, 'token' => $token, 'device_id' => $device], 5);
+            $result = $this->Api('/api/symcon-link', ['url' => $url, 'token' => $token, 'device_id' => $device], 5);
+            if ($result['awaiting_confirmation'] ?? false) {
+                return 'Innerhalb einer Minute kurz die BOOT-Taste am ESP drücken. Danach «Kopplung prüfen» wählen.';
+            }
             return 'Webhook angelegt. Der ESP prüft die Verbindung. Nach einigen Sekunden «Kopplung prüfen» wählen.';
         } catch (RuntimeException $error) {
             return $error->getMessage();
@@ -265,10 +265,13 @@ class ESPSprachassistent extends IPSModule
     private function LinkSummary(array $status): string
     {
         $link = $status['symcon_link'];
+        if ($link['awaiting_confirmation'] ?? false) {
+            return 'Der ESP wartet auf die Bestätigung mit der BOOT-Taste.';
+        }
         if ($link['checking'] ?? false) {
             return 'Der ESP prüft den Webhook.';
         }
-        if ($this->ReadAttributeInteger('LinkSeen') > 0 && ($link['configured'] ?? false)) {
+        if ($this->LinkConfirmed($status)) {
             return 'Gekoppelt. Symcon hat die Rückmeldung des ESP erhalten.';
         }
         if ($this->ReadAttributeString('LinkToken') !== '') {
@@ -276,14 +279,15 @@ class ESPSprachassistent extends IPSModule
             return $code ? sprintf('Der Webhook hat noch keine Kopplung bestätigt (HTTP %d).', $code)
                 : 'Keine Rückmeldung vom ESP. Symcon-Adresse und HTTP-Port prüfen und erneut koppeln.';
         }
-        return 'Bereit zum Koppeln, sobald das Web-Passwort gespeichert ist.';
+        return ($link['physical_confirmation'] ?? false) || ($status['web_password_set'] ?? false)
+            ? 'Bereit zum Koppeln.' : 'Kopplung ohne Web-Passwort ab Beta 0.50.80 verfügbar.';
     }
 
     public function CheckPairing(): string
     {
         try {
             $status = $this->DeviceStatus();
-            if ($this->ReadAttributeInteger('LinkSeen') > 0 && ($status['symcon_link']['configured'] ?? false)) {
+            if ($this->LinkConfirmed($status)) {
                 $this->ReloadForm();
             }
             return $this->LinkSummary($status);
@@ -358,17 +362,14 @@ class ESPSprachassistent extends IPSModule
     public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
-        if (IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE) !== []) {
+        $hasCentre = IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE) !== [];
+        if ($hasCentre) {
             $form['elements'] = array_values(array_filter($form['elements'], static fn ($field) =>
                 ($field['name'] ?? '') !== 'PreferredMusicTile'));
         }
-        $owner = $this->MusicTileOwner();
-        if ($owner > 0) {
-            $form['elements'][] = [
-                'type' => 'Label', 'caption' => $owner === $this->InstanceID
-                    ? 'Diese Instanz stellt die Musikzentrale bereit.'
-                    : 'Musikzentrale über Instanz ' . $owner . '.'
-            ];
+        if (!$hasCentre) {
+            $form['elements'][] = ['type' => 'Label',
+                'caption' => 'Für die zentrale Musikkachel einmal die eigene Instanz Musikzentrale im Objektbaum anlegen. Bis dahin kann die bisherige ESP-Musikkachel verwendet werden.'];
         }
         if (trim($this->ReadPropertyString('Address')) === '') {
             return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -376,7 +377,7 @@ class ESPSprachassistent extends IPSModule
         try {
             $status = $this->DeviceStatus();
             $form['actions'][] = ['type' => 'Label', 'name' => 'LinkStatus', 'caption' => $this->LinkSummary($status)];
-            if ($this->ReadAttributeInteger('LinkSeen') > 0 && ($status['symcon_link']['configured'] ?? false)) {
+            if ($this->LinkConfirmed($status)) {
                 $fields = [];
                 $formValues = [];
                 $autoSave = version_compare(IPS_GetKernelVersion(), '8.1', '>=');
@@ -420,11 +421,17 @@ class ESPSprachassistent extends IPSModule
     private function PairedStatus(): array
     {
         $status = $this->DeviceStatus();
-        if ($this->ReadAttributeInteger('LinkSeen') <= 0 ||
-            !($status['web_password_set'] ?? false) || !($status['symcon_link']['configured'] ?? false)) {
+        if (!$this->LinkConfirmed($status)) {
             throw new RuntimeException('Bitte den ESP zuerst koppeln.');
         }
         return $status;
+    }
+
+    private function LinkConfirmed(array $status): bool
+    {
+        $link = $status['symcon_link'];
+        return $this->ReadAttributeInteger('LinkSeen') > 0 && ($link['configured'] ?? false) &&
+            ($link['authenticated'] ?? $status['web_password_set'] ?? false);
     }
 
     public function SaveAccess(string $openai, string $endpoint, string $token): string
@@ -911,6 +918,11 @@ class ESPSprachassistent extends IPSModule
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROXY => '',
             CURLOPT_HTTPHEADER => ['Accept: application/json', 'Content-Type: application/json', 'X-Home-Voice: 1']
         ];
+        $token = $this->ReadAttributeString('LinkToken');
+        if ($token !== '' && ($path === '/api/status' || ($payload !== null && $path !== '/api/symcon-link' &&
+            $this->ReadAttributeInteger('LinkSeen') > 0))) {
+            $options[CURLOPT_HTTPHEADER][] = 'X-ESP-Link: ' . $token;
+        }
         if ($password !== '') {
             $options[CURLOPT_HTTPAUTH] = CURLAUTH_BASIC;
             $options[CURLOPT_USERPWD] = 'admin:' . $password;

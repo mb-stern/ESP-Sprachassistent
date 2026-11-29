@@ -20,7 +20,6 @@ class SymconMusikzentrale extends IPSModule
     public function Create()
     {
         parent::Create();
-        $this->RegisterPropertyString('SearchInterface', '');
         foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SpeakerDefaults'] as $attribute) {
             $this->RegisterAttributeString($attribute, '{}');
         }
@@ -97,7 +96,7 @@ class SymconMusikzentrale extends IPSModule
         try {
             $network = $this->Network();
             $api = new MusicPlayers($network);
-            $candidates = $network->discover(trim($this->ReadPropertyString('SearchInterface')));
+            $candidates = $network->discover();
             $players = $this->Attribute('Players');
             $sources = [];
             $networks = [];

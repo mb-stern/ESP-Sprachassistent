@@ -22,12 +22,12 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.25 aktualisieren.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.26 aktualisieren.
 
 ### Musikzentrale
 
 1. Im Objektbaum einmal die Instanz **Musikzentrale** anlegen.
-2. **Musikserver und Player suchen** wählen. Gefundene Plex- oder LMS-Server auswählen, Zugangsdaten eintragen und **Speichern und Verbindung prüfen** wählen. Bei Bedarf lokale Serveradressen manuell eintragen. LMS-Player werden nach dem Verbinden mit dem Server erkannt. Radio Browser ist bereits als Quelle verfügbar.
+2. **Im lokalen Netz suchen** wählen. Gefundene Plex- oder LMS-Server auswählen, Zugangsdaten eintragen und **Speichern und Verbindung prüfen** wählen. Bei Bedarf lokale Serveradressen manuell eintragen. LMS-Player werden nach dem Verbinden mit dem Server erkannt. Radio Browser ist bereits als Quelle verfügbar.
 3. Die gewünschten Sonos-, LMS- oder Bose-SoundTouch-Player unter **Player freigeben** freigeben. Bei Sonos und Bose kann bei Bedarf die Geräte-IP direkt angegeben werden.
 4. In der Visualisierung die **Musikzentrale** öffnen und gewünschte Quellen und Ausgaben wählen. Bei Symcon-Kacheln, die du früher manuell platziert hast, kannst du die neue Instanz als Kachel auswählen.
 
@@ -35,7 +35,7 @@ Die Musikzentrale sucht und steuert direkt vom Symcon-Server aus. Für diese Fun
 
 ### ESP-Geräte und gemeinsame Standards
 
-Nach der WLAN-Einrichtung das **Web-Passwort** am ESP setzen. Die ESP-Discovery unter **Discovery-Instanzen** öffnen und die Geräteinstanz anlegen oder öffnen. Dort das Web-Passwort übernehmen, den **ESP koppeln** und nach einigen Sekunden die **Kopplung prüfen**. Dafür braucht das Gerät Beta 0.50.79 oder neuer.
+Nach der WLAN-Einrichtung die ESP-Discovery unter **Discovery-Instanzen** öffnen und die Geräteinstanz anlegen oder öffnen. Die ESP-Adresse übernehmen und **ESP koppeln** wählen. Mit eingerichtetem Web-Passwort dieses in der Instanz eintragen. Ohne Web-Passwort ab Beta 0.50.80 die Anfrage innerhalb einer Minute mit einem kurzen Druck auf die BOOT-Taste am ruhenden Lautsprecher bestätigen. Danach **Kopplung prüfen** wählen. Das ESP-Webinterface zeigt unter **Symcon / MCP**, welcher Symcon-Server die Kopplung angefragt hat.
 
 Unter **OpenAI und MCP** kannst du pro gekoppeltem ESP die MCP-Adresse und neue Zugangsschlüssel eingeben. Symcon überträgt die Werte über die ESP-Webschnittstelle im lokalen Netz. Leere Schlüsselfelder behalten die gespeicherten Werte. Einen vorhandenen MCP-Token beim Betreiber der Symcon-Installation beziehen und manuell eintragen.
 
