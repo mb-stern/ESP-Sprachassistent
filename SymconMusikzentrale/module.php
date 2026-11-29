@@ -537,6 +537,26 @@ class SymconMusikzentrale extends IPSModule
         $this->StoreBuffer('Playback', $snapshot);
     }
 
+    private function RememberSonosPause(string $coordinator, bool $paused): void
+    {
+        $current = $this->BufferArray('SonosPaused');
+        if (isset($current[$coordinator]) === $paused) return;
+        if ($paused) {
+            $current[$coordinator] = true;
+        } else {
+            unset($current[$coordinator]);
+        }
+        $this->StoreBuffer('SonosPaused', $current);
+    }
+
+    private function SonosPlaybackState(string $coordinator, string $reported): string
+    {
+        // Sonos can report STOPPED after accepting Pause for a live stream.
+        if ($reported === 'stopped' && isset($this->BufferArray('SonosPaused')[$coordinator])) return 'paused';
+        if ($reported === 'playing' || $reported === 'buffering') $this->RememberSonosPause($coordinator, false);
+        return $reported;
+    }
+
     private function RefreshTransport(array $target, array $members, array $targets, MusicPlayers $api): void
     {
         if ($target['provider'] !== 'sonos') {
@@ -549,6 +569,7 @@ class SymconMusikzentrale extends IPSModule
             $this->QueuePlaybackRefresh($target['id']);
             return;
         }
+        $transport = $this->SonosPlaybackState($target['id'], $transport);
         $snapshot = $this->Snapshot();
         foreach ($members as $id) {
             if ($transport === 'unavailable' || !($snapshot[$id]['status_known'] ?? false) ||
@@ -605,6 +626,14 @@ class SymconMusikzentrale extends IPSModule
                 }
             }
             $status = $api->status($target, $this->Server($target), $reader);
+            if ($target['provider'] === 'sonos') {
+                $status['state'] = $this->SonosPlaybackState($coordinator, $status['state']);
+                if ($status['state'] === 'paused' && ($last[$id]['group_id'] ?? '') === $coordinator) {
+                    $status += array_intersect_key($last[$id], array_flip(
+                        ['title', 'album', 'artist', 'station', 'radio_text', 'uri', 'cover_url']
+                    ));
+                }
+            }
             if (isset($status['cover_base'])) {
                 $status['cover_url'] = $this->ResolvePlayerArt($status['cover_base'], $status['cover_url']);
                 unset($status['cover_base']);
@@ -1001,6 +1030,7 @@ class SymconMusikzentrale extends IPSModule
             }
         }
         $api->play($master, $lms, $source, $items);
+        if ($master['provider'] === 'sonos') $this->RememberSonosPause($master['id'], false);
         if ($master['provider'] === 'bose') {
             $queues = $this->BufferArray('QueueBose');
             $queues[$master['id']] = ['items' => $items, 'index' => 0, 'at_end' => false, 'started' => time()];
@@ -1239,6 +1269,9 @@ class SymconMusikzentrale extends IPSModule
                     !$this->SkipBose($target['id'], $command === 'next' ? 1 : -1)) {
                     $api->transport($coordinator, $this->Server($coordinator), $command);
                 }
+                if ($target['provider'] === 'sonos' && !$skip) {
+                    $this->RememberSonosPause($coordinator['id'], $command === 'pause');
+                }
                 if ($target['provider'] === 'bose' && $command === 'stop') {
                     $queue = $this->BufferArray('QueueBose');
                     unset($queue[$target['id']]);
@@ -1271,8 +1304,12 @@ class SymconMusikzentrale extends IPSModule
                         }
                         $successor = $targets[$remaining[0]];
                         $api->handOverSonosGroup($master, $successor);
+                        $wasPaused = isset($this->BufferArray('SonosPaused')[$master['id']]);
+                        $this->RememberSonosPause($successor['id'], $wasPaused);
+                        $this->RememberSonosPause($master['id'], false);
                     } else {
                         $api->grouping($master, $member, $this->Server($master), $join);
+                        if ($join && $master['provider'] === 'sonos') $this->RememberSonosPause($member['id'], false);
                     }
                     $this->SetBuffer('SonosGroups', '');
                     $updated = $this->ReadPlayer($member, $targets);

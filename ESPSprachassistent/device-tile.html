@@ -209,7 +209,7 @@ async function request(action, data, feedback) {
         if (state.firmware) lastFirmware = state.firmware;
         if (state.name) document.title = el('device-name').textContent = state.name;
         el('summary').textContent = state.summary;
-        el('activity').textContent = state.active ? 'Gespräch aktiv' : 'Bereit';
+        el('activity').textContent = el('device-name').textContent + (state.active ? ' · Gespräch aktiv' : ' · Bereit');
         el('notice').hidden = true;
         if (action !== 'state') {
             feedback.textContent = state.message || '';
