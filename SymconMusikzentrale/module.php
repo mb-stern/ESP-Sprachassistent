@@ -199,6 +199,19 @@ class SymconMusikzentrale extends IPSModule
         return 'Musikserver und seine zugehörigen Player entfernt.';
     }
 
+    public function DeleteSelectedMusicServer(string $choice, string $provider, string $url): string
+    {
+        try {
+            $editedId = MusicPlayers::id($provider, MusicNetwork::endpoint($url));
+            if ($choice === '' || $choice !== $editedId) {
+                return 'Bitte den Server, dessen Zugang gelöscht werden soll, oben nochmals auswählen.';
+            }
+            return $this->DeleteMusicServer($choice);
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+    }
+
     public function AddPlayer(string $address): string
     {
         try {
@@ -241,18 +254,17 @@ class SymconMusikzentrale extends IPSModule
     public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
-        $found = [];
-        foreach ($this->BufferArray('DiscoveredSources') as $row) {
-            $found[] = ['id' => $row['provider'] . '|' . $row['url'] . '|' . str_replace('|', ' ', $row['name']),
-                'name' => $row['name'] . ' · ' . $row['url']];
-        }
+        $servers = array_map(static fn (array $server): array => [
+            'id' => $server['id'],
+            'name' => $server['name'] . ' · ' . strtoupper($server['provider']) . ' · ' . $server['url'] .
+                ($server['saved'] ? ' (gespeichert)' : ''),
+        ], $this->MusicServerRows());
         $players = array_map(
             static fn ($player) => ['id' => $player['id'], 'name' => $player['name'] . ' · ' .
                 strtoupper($player['provider']) . ($player['allowed'] ? ' · freigegeben' : ' · Freigabe ausstehend')],
             $this->Attribute('Players')
         );
-        $form['actions'][1]['items'][0]['options'] = self::Choices($found);
-        $form['actions'][1]['items'][7]['options'] = $this->SavedMusicServers('lms');
+        $form['actions'][1]['items'][0]['options'] = self::Choices($servers);
         $form['actions'][2]['items'][2]['options'] = self::Choices($players);
         $defaults = $this->Attribute('SpeakerDefaults');
         foreach (IPS_GetInstanceListByModuleID(self::SPEAKER) as $instance) {
@@ -271,30 +283,50 @@ class SymconMusikzentrale extends IPSModule
 
     public function ChooseMusicServer(string $choice): void
     {
-        $fields = explode('|', $choice, 3);
-        if (count($fields) !== 3 || !in_array($fields[0], ['plex', 'lms'], true)) return;
-        $this->UpdateFormField('Provider', 'value', $fields[0]);
-        $this->UpdateFormField('ServerUrl', 'value', $fields[1]);
-        $this->UpdateFormField('ServerName', 'value', $fields[2]);
-        $this->ChangeMusicProvider($fields[0]);
+        $server = $this->MusicServerRows()[$choice] ?? null;
+        if ($server === null) {
+            $this->UpdateFormField('DeleteServerAccess', 'enabled', false);
+            return;
+        }
+        $this->UpdateFormField('Provider', 'value', $server['provider']);
+        $this->UpdateFormField('ServerUrl', 'value', $server['url']);
+        $this->UpdateFormField('ServerName', 'value', $server['name']);
+        foreach (['PlexToken', 'LmsUser', 'LmsPassword'] as $field) {
+            $this->UpdateFormField($field, 'value', '');
+        }
+        $this->ChangeMusicProvider($server['provider'], $choice);
     }
 
-    private function SavedMusicServers(string $provider): array
+    private function MusicServerRows(): array
     {
-        return self::Choices(array_filter($this->Attribute('Sources'),
-            static fn ($server) => $server['provider'] === $provider));
+        $rows = array_map(static fn (array $server): array => [
+            'id' => $server['id'], 'provider' => $server['provider'], 'url' => $server['url'],
+            'name' => $server['name'], 'saved' => true,
+        ], $this->Attribute('Sources'));
+        foreach ($this->BufferArray('DiscoveredSources') as $server) {
+            try {
+                $url = MusicNetwork::endpoint($server['url']);
+            } catch (RuntimeException) {
+                continue;
+            }
+            $id = MusicPlayers::id($server['provider'], $url);
+            $rows[$id] ??= [
+                'id' => $id, 'provider' => $server['provider'], 'url' => $url,
+                'name' => $server['name'], 'saved' => false,
+            ];
+        }
+        return $rows;
     }
 
-    public function ChangeMusicProvider(string $provider): void
+    public function ChangeMusicProvider(string $provider, string $choice = ''): void
     {
         if (!in_array($provider, ['plex', 'lms'], true)) return;
         $lms = $provider === 'lms';
         $this->UpdateFormField('PlexToken', 'visible', !$lms);
         $this->UpdateFormField('LmsUser', 'visible', $lms);
         $this->UpdateFormField('LmsPassword', 'visible', $lms);
-        $this->UpdateFormField('SavedServer', 'value', '');
-        $this->UpdateFormField('SavedServer', 'options',
-            json_encode($this->SavedMusicServers($provider), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+        $saved = $this->Attribute('Sources')[$choice] ?? null;
+        $this->UpdateFormField('DeleteServerAccess', 'enabled', ($saved['provider'] ?? '') === $provider);
     }
 
     public function SaveSpeakerDefaults(int $speaker, string $endpoint, string $token, string $openai, bool $clear): string

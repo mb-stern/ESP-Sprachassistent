@@ -22,12 +22,12 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.27 aktualisieren.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.28 aktualisieren.
 
 ### Musikzentrale
 
 1. Im Objektbaum einmal die Instanz **Musikzentrale** anlegen.
-2. **Im lokalen Netz suchen** wählen. Gefundene Plex- oder LMS-Server auswählen, Zugangsdaten eintragen und **Speichern und Verbindung prüfen** wählen. Bei Bedarf lokale Serveradressen manuell eintragen. LMS-Player werden nach dem Verbinden mit dem Server erkannt. Radio Browser ist bereits als Quelle verfügbar.
+2. **Im lokalen Netz suchen** wählen. Gefundene und gespeicherte Plex- und LMS-Server stehen in derselben Auswahl. **Speichern und Verbindung prüfen** richtet den Zugang ein oder aktualisiert ihn. Ausgewählte gespeicherte Zugänge lassen sich dort auch löschen. Bei Bedarf lokale Serveradressen manuell eintragen. LMS-Player werden nach dem Verbinden mit dem Server erkannt. Radio Browser ist bereits als Quelle verfügbar.
 3. Die gewünschten Sonos-, LMS- oder Bose-SoundTouch-Player unter **Player freigeben** wählen und mit **Freigabe bestätigen** übernehmen. Symcon prüft die Verbindung und aktualisiert die offene Kachel direkt. Bei Sonos und Bose kann bei Bedarf die Geräte-IP direkt angegeben werden.
 4. In der Visualisierung die **Musikzentrale** öffnen und gewünschte Quellen und Ausgaben wählen. Bei Symcon-Kacheln, die du früher manuell platziert hast, kannst du die neue Instanz als Kachel auswählen.
 
