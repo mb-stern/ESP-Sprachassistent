@@ -9,9 +9,6 @@ class ESPSprachassistent extends IPSModule
     private const MODULE = '{AC4EC68E-0577-4D25-B53E-C43E9857FC74}';
     private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
     private const MUSIC_CENTRE = '{B9C3C7D5-C578-445A-A123-D2774902CDD0}';
-    private const SHAREABLE = ['location', 'timezone', 'voice', 'web_search', 'auto_memory', 'idle_seconds',
-        'speech_volume', 'sonos_speech_volume', 'gain', 'automatic_gain', 'coordinate', 'sensitivity',
-        'wake_tone', 'noise_guard_mode'];
 
     public function Create()
     {
@@ -26,8 +23,6 @@ class ESPSprachassistent extends IPSModule
         $this->RegisterAttributeString('LinkDevice', '');
         $this->RegisterAttributeString('LinkToken', '');
         $this->RegisterAttributeInteger('LinkSeen', 0);
-        $this->RegisterAttributeInteger('DefaultsPending', 0);
-        $this->RegisterAttributeString('DefaultsResult', '');
         $this->RegisterTimer('MusicTile', 0, 'ESPVOICE_RefreshMusicTile($_IPS["TARGET"]);');
         $this->RegisterTimer('PairingStatus', 0, 'ESPVOICE_PollPairingStatus($_IPS["TARGET"]);');
         $this->RegisterTimer('FirmwareStatus', 0, 'ESPVOICE_PollFirmwareStatus($_IPS["TARGET"]);');
@@ -122,10 +117,6 @@ class ESPSprachassistent extends IPSModule
         if ($this->GetBuffer('PairingRefresh') === '1') {
             $this->SetBuffer('PairingRefresh', '');
             $this->SetTimerInterval('MusicTile', 5000);
-            if ($this->ReadAttributeInteger('DefaultsPending') === 1) {
-                $this->WriteAttributeInteger('DefaultsPending', 0);
-                $this->QueueSharedDefaults();
-            }
             $this->ReloadForm();
             if ($type !== 0) {
                 $this->UpdateVisualizationValue(json_encode(['event' => 'music_configuration_changed'], JSON_THROW_ON_ERROR));
@@ -296,9 +287,6 @@ class ESPSprachassistent extends IPSModule
             $url = $this->LinkUrl();
             $this->UpdateLinkHook(true);
             $token = $this->ReadAttributeString('LinkToken') ?: bin2hex(random_bytes(32));
-            if ($this->ReadAttributeString('LinkDevice') === '') {
-                $this->WriteAttributeInteger('DefaultsPending', 1);
-            }
             $this->WriteAttributeString('LinkToken', $token);
             $this->WriteAttributeString('LinkDevice', $device);
             $this->WriteAttributeInteger('LinkSeen', 0);
@@ -577,9 +565,6 @@ class ESPSprachassistent extends IPSModule
                 }
                 if (isset($status['diagnostics_upload'])) {
                     $form['actions'][] = $this->DiagnosticsForm($status['diagnostics_upload']);
-                }
-                if ($this->ReadAttributeString('DefaultsResult') !== '') {
-                    $form['actions'][] = ['type' => 'Label', 'caption' => $this->ReadAttributeString('DefaultsResult')];
                 }
             }
         } catch (RuntimeException $error) {
@@ -1007,40 +992,6 @@ class ESPSprachassistent extends IPSModule
             $this->Api('/api/mcp', $mcp, 5);
         }
         if ($openai !== '') $this->Api('/api/key', ['key' => $openai], 5);
-    }
-
-    public function ReadSharedDefaults(): string
-    {
-        $fields = array_intersect_key($this->DeviceSettings($this->PairedStatus()), array_fill_keys(self::SHAREABLE, true));
-        return json_encode(array_map(static fn ($f) => $f['value'], $fields), JSON_THROW_ON_ERROR);
-    }
-
-    public function QueueSharedDefaults(): string
-    {
-        $instances = IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE);
-        if ($instances === [] || !function_exists('MUSIKZENTRALE_QueueDefaults')) {
-            return 'Keine Musikzentrale für gemeinsame Standards eingerichtet.';
-        }
-        if ($this->ReadAttributeInteger('LinkSeen') <= 0) return 'Bitte den ESP zuerst koppeln.';
-        $queued = MUSIKZENTRALE_QueueDefaults(min($instances), $this->InstanceID);
-        if ($queued) $this->WriteAttributeString('DefaultsResult', 'Die gemeinsamen Standards werden übertragen.');
-        return $queued ? 'Die gemeinsamen Standards werden übertragen.' : 'In der Musikzentrale sind noch keine Standards eingerichtet.';
-    }
-
-    public function ApplySharedDefaults(string $settings, string $endpoint, string $token, string $openai): void
-    {
-        try {
-            $status = $this->PairedStatus();
-            $data = json_decode($settings, true) ?? [];
-            $changes = array_intersect_key($data, array_fill_keys(self::SHAREABLE, true));
-            $settings = $this->DeviceSettings($status);
-            $pending = $this->ValidateChanges($changes, $settings);
-            $this->ApplyDeviceSettings($pending, $status);
-            $this->WriteAccess($openai, $endpoint, $token, $status);
-            $this->WriteAttributeString('DefaultsResult', 'Gemeinsame Standards am ESP gespeichert.');
-        } catch (RuntimeException $error) {
-            $this->WriteAttributeString('DefaultsResult', 'Gemeinsame Standards konnten nicht vollständig übertragen werden. ' . $error->getMessage());
-        }
     }
 
     public function SaveDeviceSettings(string $json): void

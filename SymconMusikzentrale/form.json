@@ -31,16 +31,6 @@
         "form":"return json_decode(MUSIKZENTRALE_PlayerRowForm($id, (string) ($MusicPlayerList['Ident'] ?? '')), true);",
         "onEdit":"echo MUSIKZENTRALE_EditPlayerRow($id, (string) $MusicPlayerList['Ident'], (bool) $MusicPlayerList['Enabled'], json_encode([$MusicPlayerList['EditPlayerName'] ?? null, $MusicPlayerList['EditPlayerAddress'] ?? null]));",
         "onAdd":"echo MUSIKZENTRALE_AddPlayer($id, (string) ($MusicPlayerList['EditPlayerAddress'] ?? ''));"}
-    ]},
-    {"type":"ExpansionPanel","caption":"Standards für neue ESP-Lautsprecher","items":[
-      {"type":"Label","caption":"Neue ESPs übernehmen diese Einstellungen bei der ersten Kopplung. Gerätename und Raum bleiben individuell."},
-      {"type":"Select","name":"DefaultSpeaker","caption":"Einstellungen von einem gekoppelten ESP übernehmen","options":[{"caption":"Geräteeinstellungen beibehalten","value":0}],"value":0},
-      {"type":"ValidationTextBox","name":"DefaultMcpAddress","caption":"Gemeinsame MCP-Adresse (optional)"},
-      {"type":"PasswordTextBox","name":"DefaultMcpToken","caption":"Gemeinsamer MCP-Token (optional)"},
-      {"type":"PasswordTextBox","name":"DefaultOpenAI","caption":"Gemeinsamer OpenAI-Schlüssel (optional)"},
-      {"type":"CheckBox","name":"ClearDefaultCredentials","caption":"Gemeinsame Zugangsdaten für neue Geräte löschen"},
-      {"type":"Label","name":"DefaultsConfigured","caption":""},
-      {"type":"Button","caption":"Standards speichern","onClick":"echo MUSIKZENTRALE_SaveSpeakerDefaults($id, (int) $DefaultSpeaker, $DefaultMcpAddress, $DefaultMcpToken, $DefaultOpenAI, $ClearDefaultCredentials);"}
     ]}
   ]
 }

@@ -20,7 +20,7 @@ class SymconMusikzentrale extends IPSModule
     public function Create()
     {
         parent::Create();
-        foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SpeakerDefaults'] as $attribute) {
+        foreach (['Sources', 'Players', 'Selection', 'LastRadio'] as $attribute) {
             $this->RegisterAttributeString($attribute, '{}');
         }
         $this->RegisterTimer('MusicStatus', 0, 'MUSIKZENTRALE_UpdatePlayback($_IPS["TARGET"]);');
@@ -335,15 +335,6 @@ class SymconMusikzentrale extends IPSModule
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
         $form['actions'][1]['items'][0]['values'] = $this->ServerListValues();
         $form['actions'][2]['items'][0]['values'] = $this->PlayerListValues();
-        $defaults = $this->Attribute('SpeakerDefaults');
-        foreach (IPS_GetInstanceListByModuleID(self::SPEAKER) as $instance) {
-            $form['actions'][3]['items'][1]['options'][] = ['caption' => IPS_GetName($instance), 'value' => $instance];
-        }
-        $form['actions'][3]['items'][2]['value'] = (string) ($defaults['endpoint'] ?? '');
-        $form['actions'][3]['items'][6]['caption'] = sprintf('Geräteeinstellungen %s · MCP-Token %s · OpenAI-Schlüssel %s.',
-            empty($defaults['settings']) ? 'offen' : 'gespeichert',
-            empty($defaults['token']) ? 'offen' : 'gespeichert',
-            empty($defaults['openai']) ? 'offen' : 'gespeichert');
         if (!$this->Primary()) {
             array_unshift($form['actions'], ['type' => 'Label', 'caption' => 'Die erste Musikzentrale stellt die Kachel bereit.']);
         }
@@ -503,67 +494,6 @@ class SymconMusikzentrale extends IPSModule
         $this->UpdateFormField('EditLmsPassword', 'visible', $lms);
     }
 
-    public function SaveSpeakerDefaults(int $speaker, string $endpoint, string $token, string $openai, bool $clear): string
-    {
-        try {
-            foreach ([$endpoint, $token, $openai] as $value) {
-                if (strlen($value) > 512 || preg_match('/[\x00-\x20\x7f]/', $value)) {
-                    throw new RuntimeException('Bitte die gemeinsamen Zugangsdaten prüfen.');
-                }
-            }
-            if ($endpoint !== '' && MusicNetwork::mediaUrl($endpoint) === '') {
-                throw new RuntimeException('Bitte eine gültige MCP-Adresse eingeben.');
-            }
-            $data = $this->Attribute('SpeakerDefaults');
-            if ($speaker > 0) {
-                if (!in_array($speaker, IPS_GetInstanceListByModuleID(self::SPEAKER), true)) {
-                    throw new RuntimeException('Bitte eine ESP-Sprachassistent-Instanz wählen.');
-                }
-                $profile = json_decode(ESPVOICE_ReadSharedDefaults($speaker), true);
-                if (!is_array($profile) || $profile === []) throw new RuntimeException('Die gewählte ESP-Instanz liefert keine Einstellungen.');
-                $data['settings'] = $profile;
-            }
-            if ($clear) {
-                unset($data['endpoint'], $data['token'], $data['openai']);
-            } else {
-                if ($endpoint !== '') $data['endpoint'] = $endpoint;
-                if ($token !== '') $data['token'] = $token;
-                if ($openai !== '') $data['openai'] = $openai;
-                if (!empty($data['token']) && empty($data['endpoint'])) {
-                    throw new RuntimeException('Zum gemeinsamen MCP-Token gehört auch die MCP-Adresse.');
-                }
-            }
-            $this->Store('SpeakerDefaults', $data);
-            $this->ReloadForm();
-            return 'Standards für neue ESP-Lautsprecher gespeichert.';
-        } catch (RuntimeException $error) {
-            return $error->getMessage();
-        }
-    }
-
-    public function QueueDefaults(int $speaker): bool
-    {
-        if ($this->Attribute('SpeakerDefaults') === [] ||
-            !in_array($speaker, IPS_GetInstanceListByModuleID(self::SPEAKER), true)) return false;
-        $queued = $this->BufferArray('DefaultsQueue');
-        $queued[$speaker] = $speaker;
-        $this->StoreBuffer('DefaultsQueue', $queued);
-        return true;
-    }
-
-    private function ApplyQueuedDefaults(): void
-    {
-        $queue = $this->BufferArray('DefaultsQueue');
-        if ($queue === []) return;
-        $speaker = reset($queue);
-        unset($queue[$speaker]);
-        $this->StoreBuffer('DefaultsQueue', $queue);
-        $defaults = $this->Attribute('SpeakerDefaults');
-        if ($defaults === [] || !in_array($speaker, IPS_GetInstanceListByModuleID(self::SPEAKER), true)) return;
-        ESPVOICE_ApplySharedDefaults($speaker, json_encode($defaults['settings'] ?? [], JSON_THROW_ON_ERROR),
-            $defaults['endpoint'] ?? '', $defaults['token'] ?? '', $defaults['openai'] ?? '');
-    }
-
     private function Snapshot(): array
     {
         return $this->BufferArray('Playback');
@@ -572,7 +502,6 @@ class SymconMusikzentrale extends IPSModule
     public function UpdatePlayback(): void
     {
         if (!$this->Primary()) return;
-        $this->ApplyQueuedDefaults();
         $targets = array_filter($this->Attribute('Players'), static fn ($row) => $row['allowed']);
         if ($targets === []) return;
         $ids = array_keys($targets);
