@@ -21,7 +21,7 @@ class ESPSprachassistent extends IPSModule
         $this->RegisterPropertyString('WebPassword', '');
         $this->RegisterPropertyString('SymconAddress', '');
         $this->RegisterPropertyBoolean('PreferredMusicTile', false);
-        $this->RegisterPropertyBoolean('UseSharedDefaults', true);
+        $this->RegisterPropertyBoolean('DeviceTile', false);
         $this->RegisterPropertyBoolean('DiscoveryRequiresPairing', false);
         $this->RegisterAttributeString('LinkDevice', '');
         $this->RegisterAttributeString('LinkToken', '');
@@ -29,6 +29,8 @@ class ESPSprachassistent extends IPSModule
         $this->RegisterAttributeInteger('DefaultsPending', 0);
         $this->RegisterAttributeString('DefaultsResult', '');
         $this->RegisterTimer('MusicTile', 0, 'ESPVOICE_RefreshMusicTile($_IPS["TARGET"]);');
+        $this->RegisterTimer('PairingStatus', 0, 'ESPVOICE_PollPairingStatus($_IPS["TARGET"]);');
+        $this->RegisterTimer('FirmwareStatus', 0, 'ESPVOICE_PollFirmwareStatus($_IPS["TARGET"]);');
     }
 
     public function ApplyChanges()
@@ -105,7 +107,7 @@ class ESPSprachassistent extends IPSModule
             $this->SetBuffer('RestoreLinkOnTick', '');
             $this->RestoreLinkHook();
         }
-        $type = $this->MusicTileOwner() === $this->InstanceID
+        $type = $this->MusicTileOwner() === $this->InstanceID || $this->ShowDeviceTile()
             ? (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1)
             : 0;
         if ($this->GetBuffer('MusicTileType') !== (string) $type) {
@@ -115,16 +117,35 @@ class ESPSprachassistent extends IPSModule
         if ($this->GetBuffer('PairingRefresh') === '1') {
             $this->SetBuffer('PairingRefresh', '');
             $this->SetTimerInterval('MusicTile', 5000);
+            if ($this->ReadAttributeInteger('DefaultsPending') === 1) {
+                $this->WriteAttributeInteger('DefaultsPending', 0);
+                $this->QueueSharedDefaults();
+            }
             $this->ReloadForm();
             if ($type !== 0) {
                 $this->UpdateVisualizationValue(json_encode(['event' => 'music_configuration_changed'], JSON_THROW_ON_ERROR));
+            }
+        }
+        if ($this->HasConfirmedPairing() && (int) $this->GetBuffer('DeviceSummaryNext') <= time() &&
+            $this->GetBuffer('PairingDeadline') === '' && $this->GetBuffer('FirmwareWatch') === '') {
+            $this->SetBuffer('DeviceSummaryNext', (string) (time() + 15));
+            try {
+                $this->UpdateDeviceSummary($this->DeviceStatus());
+            } catch (RuntimeException) {
+                $this->UpdateDeviceSummary([]);
             }
         }
     }
 
     public function GetVisualizationTile(): string
     {
-        return $this->MusicTileOwner() === $this->InstanceID ? file_get_contents(__DIR__ . '/tile.html') : '';
+        if ($this->MusicTileOwner() === $this->InstanceID) return file_get_contents(__DIR__ . '/tile.html');
+        return $this->ShowDeviceTile() ? file_get_contents(__DIR__ . '/device-tile.html') : '';
+    }
+
+    private function ShowDeviceTile(): bool
+    {
+        return $this->HasConfirmedPairing() && $this->ReadPropertyBoolean('DeviceTile');
     }
 
     private function LinkPath(): string
@@ -134,17 +155,9 @@ class ESPSprachassistent extends IPSModule
 
     private function LinkUrl(): string
     {
-        $base = trim($this->ReadPropertyString('SymconAddress'));
-        if ($base === '') {
-            $socket = @stream_socket_client('udp://' . $this->Ip() . ':80', $errno, $message, 1);
-            if ($socket !== false) {
-                $base = (string) stream_socket_get_name($socket, false);
-                fclose($socket);
-                $base = explode(':', $base, 2)[0];
-            }
-        }
+        $base = $this->LocalAddress();
         if (!preg_match('~\A(?:http://)?([0-9.]+)(?::([1-9][0-9]{0,4}))?/?\z~', $base, $match)) {
-            throw new RuntimeException('Bitte die lokale IPv4-Adresse und den HTTP-Port von Symcon hinterlegen.');
+            throw new RuntimeException('Symcon konnte seine lokale IPv4-Adresse für diesen ESP nicht ermitteln.');
         }
         $ip = $match[1];
         $port = (int) ($match[2] ?? 3777);
@@ -153,6 +166,17 @@ class ESPSprachassistent extends IPSModule
             throw new RuntimeException('Der Webhook benötigt eine private IPv4-Adresse und einen gültigen HTTP-Port.');
         }
         return 'http://' . $ip . ':' . $port . $this->LinkPath();
+    }
+
+    protected function LocalAddress(): string
+    {
+        $socket = @stream_socket_client('udp://' . $this->Ip() . ':80', $errno, $message, 1);
+        if ($socket !== false) {
+            $local = explode(':', (string) stream_socket_get_name($socket, false), 2)[0];
+            fclose($socket);
+            if (filter_var($local, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) return $local;
+        }
+        return trim($this->ReadPropertyString('SymconAddress'));
     }
 
     private function UpdateLinkHook(bool $add): void
@@ -205,7 +229,7 @@ class ESPSprachassistent extends IPSModule
         $status = $this->Api('/api/status', null, 3);
         $device = $status['symcon_link']['device_id'] ?? '';
         if (!is_string($device) || !preg_match('~\A[0-9a-f]{12}\z~', $device)) {
-            throw new RuntimeException('Für die Kopplung und Geräteeinstellungen ist Beta 0.50.79 oder neuer nötig.');
+            throw new RuntimeException('Die installierte Firmware unterstützt die Kopplung in Symcon noch nicht. Bitte aktualisieren.');
         }
         $expected = strtolower(trim($this->ReadPropertyString('DeviceID')));
         $linked = $this->ReadAttributeString('LinkDevice');
@@ -217,49 +241,67 @@ class ESPSprachassistent extends IPSModule
 
     public function PairDevice(): string
     {
+        $this->ShowPairingStatus('Kopplung läuft …');
         try {
             $status = $this->DeviceStatus();
             $link = $status['symcon_link'];
             if (!($status['web_password_set'] ?? false) && !($link['passwordless'] ?? false) &&
                 !($link['physical_confirmation'] ?? false)) {
-                throw new RuntimeException('Die Kopplung ohne Web-Passwort benötigt Beta 0.50.81.');
+                throw new RuntimeException('Die installierte Firmware unterstützt die Kopplung ohne Web-Passwort noch nicht. Bitte aktualisieren.');
             }
             $device = $status['symcon_link']['device_id'];
             $url = $this->LinkUrl();
             $this->UpdateLinkHook(true);
             $token = $this->ReadAttributeString('LinkToken') ?: bin2hex(random_bytes(32));
-            if ($this->ReadAttributeString('LinkDevice') === '' && $this->ReadPropertyBoolean('UseSharedDefaults')) {
+            if ($this->ReadAttributeString('LinkDevice') === '') {
                 $this->WriteAttributeInteger('DefaultsPending', 1);
             }
             $this->WriteAttributeString('LinkToken', $token);
             $this->WriteAttributeString('LinkDevice', $device);
             $this->WriteAttributeInteger('LinkSeen', 0);
             $result = $this->Api('/api/symcon-link', ['url' => $url, 'token' => $token, 'device_id' => $device], 5);
-            if ($result['awaiting_confirmation'] ?? false) {
-                return 'Mit Beta 0.50.80 die BOOT-Taste am ESP kurz drücken. Die Rückmeldung erscheint danach automatisch.';
+            if (!$this->HasConfirmedPairing()) {
+                $waiting = ($result['awaiting_confirmation'] ?? false) === true;
+                $this->SetBuffer('PairingDeadline', (string) (time() + ($waiting ? 75 : 16)));
+                $this->SetTimerInterval('PairingStatus', 1000);
+                return $this->ShowPairingStatus($waiting ? 'Der ESP wartet auf die Bestätigung mit der BOOT-Taste.'
+                    : 'Kopplung läuft. Warte auf den ESP.');
             }
-            return 'Kopplung gestartet. Die Rückmeldung erscheint automatisch.';
+            return $this->ShowPairingStatus('Gekoppelt. Der ESP ist verbunden.');
         } catch (RuntimeException $error) {
-            return $error->getMessage();
+            return $this->ShowPairingStatus($error->getMessage());
         }
     }
 
     protected function ProcessHookData($JSONString = '')
     {
         $token = $this->ReadAttributeString('LinkToken');
-        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' ||
-            ($_SERVER['REQUEST_URI'] ?? '') !== $this->LinkPath() ||
-            (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 256 || $token === '' ||
+        $paths = array_map(static fn ($path) => parse_url((string) $path, PHP_URL_PATH),
+            [$_SERVER['SCRIPT_NAME'] ?? '', $_SERVER['REQUEST_URI'] ?? '', $_SERVER['HOOK'] ?? '']);
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !in_array($this->LinkPath(), $paths, true) ||
+            (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 4096 || $token === '' ||
             !hash_equals($token, (string) ($_SERVER['HTTP_X_ESP_LINK'] ?? ''))) {
             http_response_code(403);
+            echo '{"handled":true,"ok":false,"error":"Webhook-Zugriff verweigert."}';
             return;
         }
-        $body = file_get_contents('php://input', false, null, 0, 257);
-        if ($body === false || strlen($body) > 256 || !$this->AcceptLinkMessage($body)) {
+        $body = file_get_contents('php://input', false, null, 0, 4097);
+        if ($body === false || strlen($body) > 4096) $body = '';
+        if ($this->AcceptLinkMessage($body)) {
+            header('Content-Type: application/json');
+            echo '{"ok":true}';
+        } elseif (($request = json_decode($body, true, 12)) && is_array($request) &&
+            ($request['event'] ?? '') === 'music' &&
+            ($request['device_id'] ?? '') === $this->ReadAttributeString('LinkDevice')) {
+            header('Content-Type: application/json');
+            $centres = IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE);
+            echo $centres !== [] && function_exists('MUSIKZENTRALE_VoiceMusic')
+                ? MUSIKZENTRALE_VoiceMusic(min($centres), json_encode($request, JSON_THROW_ON_ERROR))
+                : '{"handled":false}';
+        } else {
             http_response_code(400);
-            return;
+            echo '{"handled":true,"ok":false,"error":"Ungültige Webhook-Nachricht."}';
         }
-        http_response_code(204);
     }
 
     protected function AcceptLinkMessage(string $body): bool
@@ -270,14 +312,52 @@ class ESPSprachassistent extends IPSModule
             ($message['device_id'] ?? '') !== $device || ($message['event'] ?? '') !== 'paired') {
             return false;
         }
+        $this->CompletePairing();
+        return true;
+    }
+
+    private function CompletePairing(): void
+    {
+        $this->SetBuffer('PairingDeadline', '');
+        $this->SetTimerInterval('PairingStatus', 0);
+        $this->ShowPairingStatus('Gekoppelt. Der ESP ist verbunden.');
+        if ($this->HasConfirmedPairing()) return;
         $this->WriteAttributeInteger('LinkSeen', time());
         $this->SetBuffer('PairingRefresh', '1');
         $this->SetTimerInterval('MusicTile', 250);
-        if ($this->ReadAttributeInteger('DefaultsPending') === 1) {
-            $this->WriteAttributeInteger('DefaultsPending', 0);
-            $this->QueueSharedDefaults();
+    }
+
+    private function ShowPairingStatus(string $caption): string
+    {
+        $this->SetBuffer('PairingCaption', $caption);
+        $this->UpdateFormField('LinkStatus', 'caption', $caption);
+        return $caption;
+    }
+
+    public function PollPairingStatus(): void
+    {
+        $deadline = (int) $this->GetBuffer('PairingDeadline');
+        if ($deadline === 0) {
+            $this->SetTimerInterval('PairingStatus', 0);
+            return;
         }
-        return true;
+        try {
+            $status = $this->DeviceStatus();
+            $link = $status['symcon_link'];
+            if (($link['authenticated'] ?? false) && ($link['configured'] ?? false) &&
+                !($link['checking'] ?? false) && !($link['awaiting_confirmation'] ?? false)) {
+                $this->CompletePairing();
+                return;
+            }
+            $caption = $this->LinkSummary($status);
+        } catch (RuntimeException $error) {
+            $caption = $error->getMessage();
+        }
+        if (time() >= $deadline) {
+            $this->SetBuffer('PairingDeadline', '');
+            $this->SetTimerInterval('PairingStatus', 0);
+            $this->ShowPairingStatus($caption);
+        }
     }
 
     public function HasConfirmedPairing(): bool
@@ -295,7 +375,7 @@ class ESPSprachassistent extends IPSModule
             return 'Der ESP prüft den Webhook.';
         }
         if ($this->LinkConfirmed($status)) {
-            return 'Gekoppelt. Symcon hat die Rückmeldung des ESP erhalten.';
+            return 'Gekoppelt. Der ESP ist verbunden.';
         }
         if ($this->ReadAttributeString('LinkToken') !== '') {
             $code = (int) ($link['last_http'] ?? 0);
@@ -399,7 +479,9 @@ class ESPSprachassistent extends IPSModule
         }
         try {
             $status = $this->DeviceStatus();
-            $form['actions'][] = ['type' => 'Label', 'name' => 'LinkStatus', 'caption' => $this->LinkSummary($status)];
+            $form['actions'][1]['caption'] = (int) $this->GetBuffer('PairingDeadline') > time()
+                ? $this->GetBuffer('PairingCaption') : $this->LinkSummary($status);
+            $form['actions'][2]['caption'] = $this->DeviceSummary($status);
             if ($this->LinkConfirmed($status)) {
                 $fields = [];
                 $formValues = [];
@@ -429,16 +511,263 @@ class ESPSprachassistent extends IPSModule
                     ['type' => 'Button', 'caption' => 'Zugangsdaten am ESP speichern',
                         'onClick' => 'echo ESPVOICE_SaveAccess($id, $OpenAIInput, $MCPAddressInput, $MCPTokenInput);'],
                 ]];
-                if (IPS_GetInstanceListByModuleID(self::MUSIC_CENTRE) !== []) {
-                    $form['actions'][] = ['type' => 'Button', 'caption' => 'Standards der Musikzentrale übernehmen',
-                        'onClick' => 'echo ESPVOICE_QueueSharedDefaults($id);'];
+                if (isset($status['update'])) {
+                    $form['actions'][] = $this->FirmwareForm($status);
+                }
+                if (isset($status['diagnostics_upload'])) {
+                    $form['actions'][] = $this->DiagnosticsForm($status['diagnostics_upload']);
+                }
+                if ($this->ReadAttributeString('DefaultsResult') !== '') {
                     $form['actions'][] = ['type' => 'Label', 'caption' => $this->ReadAttributeString('DefaultsResult')];
                 }
             }
         } catch (RuntimeException $error) {
-            $form['actions'][] = ['type' => 'Label', 'name' => 'LinkStatus', 'caption' => $error->getMessage()];
+            $form['actions'][1]['caption'] = $error->getMessage();
+            $form['actions'][2]['caption'] = $this->DeviceSummary([]);
         }
         return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    private function DeviceSummary(array $status): string
+    {
+        $version = $status['update']['installed_version'] ?? $status['firmware'] ?? '';
+        if ($version !== '') $this->SetBuffer('LastFirmwareVersion', $version);
+        $firmware = $version ?: $this->GetBuffer('LastFirmwareVersion');
+        $detail = $status === [] ? 'ESP nicht erreichbar · Kein aktueller Abgleich'
+            : (!$this->LinkConfirmed($status) ? 'Kopplung ausstehend'
+                : (($status['update']['boot_confirmed'] ?? true) ? 'Mit ESP synchronisiert' : 'Warte auf Bestätigung des Neustarts'));
+        return ($firmware === '' ? 'Firmware unbekannt' : 'Firmware ' . $firmware) . ' · ' . $detail;
+    }
+
+    private function UpdateDeviceSummary(array $status): void
+    {
+        $caption = $this->DeviceSummary($status);
+        if ($caption !== $this->GetBuffer('DeviceSummaryCaption')) {
+            $this->SetBuffer('DeviceSummaryCaption', $caption);
+            $this->UpdateFormField('DeviceSummary', 'caption', $caption);
+        }
+    }
+
+    private static function FirmwareFields(array $status, bool $test): array
+    {
+        $update = $status['update'];
+        $channel = $test ? ($update['test'] ?? []) : $update;
+        $name = $test ? 'TestFirmware' : 'Firmware';
+        $version = (string) ($channel['available'] ?? '');
+        $busy = ($update['busy'] ?? false) || ($status['active'] ?? false);
+        $message = (string) ($channel['message'] ?? '');
+        if ($channel['installing'] ?? false) $message .= ' · ' . (int) ($channel['progress'] ?? 0) . ' %';
+        return [
+            ['type' => 'Label', 'name' => $name . 'Status', 'caption' => $message],
+            ['type' => 'Button', 'name' => $name . 'Check', 'caption' => 'Nach Update suchen',
+                'enabled' => !$busy && (!$test || !empty($channel['url'])),
+                'onClick' => 'ESPVOICE_CheckFirmware($id, ' . ($test ? 'true' : 'false') . ');'],
+            ['type' => 'Button', 'name' => $name . 'Install', 'caption' => $version === '' ? 'Installieren' : $version . ' installieren',
+                'enabled' => !$busy && $version !== '',
+                'confirm' => 'Die Firmware wird installiert. Dieser ESP startet anschliessend neu.',
+                'onClick' => 'ESPVOICE_InstallFirmware($id, ' . ($test ? 'true' : 'false') . ');'],
+        ];
+    }
+
+    private function FirmwareForm(array $status): array
+    {
+        $update = $status['update'];
+        $items = [['type' => 'Label', 'name' => 'InstalledFirmware',
+            'caption' => 'Installiert · ' . ($update['installed_version'] ?? 'unbekannt')]];
+        foreach ([false, true] as $test) {
+            if ($test && !isset($update['test'])) continue;
+            $name = $test ? 'TestFirmware' : 'Firmware';
+            $channel = $test ? $update['test'] : $update;
+            $this->RememberFirmwareOffer($test, $channel);
+            if ($test) {
+                $fields = [['type' => 'ValidationTextBox', 'name' => 'TestFirmwareAddress',
+                    'caption' => 'Nextcloud-Freigabelink oder HTTPS-Adresse zu ota-test.json',
+                    'value' => (string) ($channel['url'] ?? ''),
+                    'onChange' => 'ESPVOICE_SaveTestFirmwareAddress($id, $TestFirmwareAddress);']];
+            } else {
+                $fields = [['type' => 'CheckBox', 'name' => 'AutoFirmware', 'caption' => 'Reguläre Updates automatisch installieren',
+                    'value' => (bool) ($update['auto_install'] ?? false),
+                    'onChange' => 'ESPVOICE_SetAutoFirmware($id, $AutoFirmware);']];
+            }
+            $items[] = ['type' => 'ExpansionPanel', 'caption' => $test ? 'Testversion' : 'Reguläre Firmware',
+                'items' => array_merge($fields, self::FirmwareFields($status, $test))];
+        }
+        return ['type' => 'ExpansionPanel', 'caption' => 'Firmware-Update', 'items' => $items];
+    }
+
+    private function RememberFirmwareOffer(bool $test, array $channel): void
+    {
+        $version = (string) ($channel['available'] ?? '');
+        $hash = (string) ($channel['sha256'] ?? '');
+        $this->SetBuffer($test ? 'TestFirmwareOffer' : 'FirmwareOffer',
+            $version !== '' && preg_match('/\A[0-9a-f]{64}\z/i', $hash) ? $version . '|' . $hash : '');
+    }
+
+    private function UpdateFirmwareStatus(array $status): void
+    {
+        $update = $status['update'];
+        $this->UpdateDeviceSummary($status);
+        $this->UpdateFormField('InstalledFirmware', 'caption', 'Installiert · ' . ($update['installed_version'] ?? 'unbekannt'));
+        foreach ([false, true] as $test) {
+            if ($test && !isset($update['test'])) continue;
+            $this->RememberFirmwareOffer($test, $test ? $update['test'] : $update);
+            foreach (self::FirmwareFields($status, $test) as $field) {
+                $this->UpdateFormField($field['name'], 'caption', $field['caption']);
+                if (isset($field['enabled'])) $this->UpdateFormField($field['name'], 'enabled', $field['enabled']);
+            }
+        }
+    }
+
+    public function SaveTestFirmwareAddress(string $url): void
+    {
+        $status = [];
+        try {
+            $status = $this->PairedStatus();
+            $url = trim($url);
+            if (preg_match('~\A(https://[a-z0-9.:-]+(?:/[^\x00-\x20?#]+)?)/s/([a-z0-9_-]+)/?\z~i', $url, $match)) {
+                $url = $match[1] . '/public.php/dav/files/' . $match[2] . '/ota-test.json';
+            }
+            $this->Api('/api/update', ['action' => 'configure_test', 'url' => $url], 5);
+            $this->UpdateFormField('TestFirmwareAddress', 'value', $url);
+            $this->WatchFirmware(true, '', 30);
+        } catch (RuntimeException $error) {
+            $channel = $status['update']['test'] ?? [];
+            if (isset($channel['url'])) $this->UpdateFormField('TestFirmwareAddress', 'value', $channel['url']);
+            $this->UpdateFormField('TestFirmwareStatus', 'caption', $error->getMessage());
+        }
+    }
+
+    public function SetAutoFirmware(bool $enabled): void
+    {
+        $status = [];
+        try {
+            $status = $this->PairedStatus();
+            $this->Api('/api/update', ['action' => 'auto_install', 'enabled' => $enabled], 5);
+        } catch (RuntimeException $error) {
+            if (isset($status['update']['auto_install'])) {
+                $this->UpdateFormField('AutoFirmware', 'value', $status['update']['auto_install']);
+            }
+            $this->UpdateFormField('FirmwareStatus', 'caption', $error->getMessage());
+        }
+    }
+
+    public function CheckFirmware(bool $test): void
+    {
+        $name = $test ? 'TestFirmware' : 'Firmware';
+        try {
+            $this->PairedStatus();
+            $this->Api('/api/update', ['action' => $test ? 'check_test' : 'check'], 5);
+            $this->UpdateFormField($name . 'Status', 'caption', 'Der ESP sucht nach einem Update …');
+            $this->WatchFirmware($test, '', 30);
+        } catch (RuntimeException $error) {
+            $this->UpdateFormField($name . 'Status', 'caption', $error->getMessage());
+        }
+    }
+
+    public function InstallFirmware(bool $test): void
+    {
+        $name = $test ? 'TestFirmware' : 'Firmware';
+        try {
+            $status = $this->PairedStatus();
+            $offer = explode('|', $this->GetBuffer($name . 'Offer'), 2);
+            $channel = $test ? ($status['update']['test'] ?? []) : ($status['update'] ?? []);
+            if (count($offer) !== 2 || $offer !== [$channel['available'] ?? '', $channel['sha256'] ?? '']) {
+                throw new RuntimeException('Das Update-Angebot hat sich geändert. Bitte erneut suchen.');
+            }
+            if ($status['active'] ?? false) throw new RuntimeException('Bitte zuerst das Gespräch beenden.');
+            $this->Api('/api/update', ['action' => $test ? 'install_test' : 'install',
+                'version' => $offer[0], 'sha256' => $offer[1]], 5);
+            $this->UpdateFormField($name . 'Status', 'caption', 'Der ESP lädt die Firmware …');
+            $this->WatchFirmware($test, $offer[0], 240);
+        } catch (RuntimeException $error) {
+            $this->UpdateFormField($name . 'Status', 'caption', $error->getMessage());
+        }
+    }
+
+    private function WatchFirmware(bool $test, string $expected, int $seconds): void
+    {
+        $this->SetBuffer('FirmwareWatch', json_encode([$test, $expected, time() + $seconds], JSON_THROW_ON_ERROR));
+        foreach (['FirmwareInstall', 'TestFirmwareInstall', 'FirmwareCheck', 'TestFirmwareCheck'] as $field) {
+            $this->UpdateFormField($field, 'enabled', false);
+        }
+        $this->SetTimerInterval('FirmwareStatus', 1500);
+    }
+
+    public function PollFirmwareStatus(): void
+    {
+        $watch = json_decode($this->GetBuffer('FirmwareWatch'), true);
+        if (!$watch) {
+            $this->SetTimerInterval('FirmwareStatus', 0);
+            return;
+        }
+        [$test, $expected, $deadline] = $watch;
+        $name = $test ? 'TestFirmware' : 'Firmware';
+        $stop = time() >= $deadline;
+        try {
+            $status = $this->PairedStatus();
+            $update = $status['update'];
+            $this->UpdateFirmwareStatus($status);
+            if ($expected !== '' && ($update['installed_version'] ?? '') === $expected && ($update['boot_confirmed'] ?? false)) {
+                $this->UpdateFormField($name . 'Status', 'caption', $expected . ' installiert und Neustart bestätigt.');
+                $stop = true;
+            } elseif (!($update['busy'] ?? false) && ($expected === '' || ($update['boot_confirmed'] ?? false))) {
+                $stop = true;
+            } elseif ($stop) {
+                $this->UpdateFormField($name . 'Status', 'caption', 'Der Abschluss wurde noch nicht bestätigt. Installierte Version prüfen.');
+            }
+        } catch (RuntimeException $error) {
+            $this->UpdateDeviceSummary([]);
+            if ($stop) $this->UpdateFormField($name . 'Status', 'caption', $error->getMessage());
+        }
+        if ($stop) {
+            $this->SetBuffer('FirmwareWatch', '');
+            $this->SetTimerInterval('FirmwareStatus', 0);
+        }
+    }
+
+    private function DiagnosticsForm(array $upload): array
+    {
+        return ['type' => 'ExpansionPanel', 'caption' => 'Nextcloud-Diagnose', 'items' => [
+            ['type' => 'ValidationTextBox', 'name' => 'DiagnosticsAddress', 'caption' => 'HTTPS-Freigabe des Diagnoseordners',
+                'value' => (string) ($upload['url'] ?? ''),
+                'onChange' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled);'],
+            ['type' => 'CheckBox', 'name' => 'DiagnosticsEnabled', 'caption' => 'Diagnose-Upload aktivieren',
+                'value' => (bool) ($upload['enabled'] ?? false),
+                'onChange' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled);'],
+            ['type' => 'CheckBox', 'name' => 'DiagnosticsCloudWords', 'caption' => 'Wortlaut der OpenAI-Weckwortprüfung hochladen',
+                'value' => (bool) ($upload['cloud_words'] ?? false), 'enabled' => (bool) ($upload['active'] ?? false),
+                'onChange' => 'ESPVOICE_SetDiagnosticsCloudWords($id, $DiagnosticsCloudWords);'],
+            ['type' => 'Label', 'name' => 'DiagnosticsUploadStatus', 'caption' => ''],
+        ]];
+    }
+
+    public function SaveDiagnosticsUpload(string $url, bool $enabled): void
+    {
+        $status = [];
+        try {
+            $status = $this->PairedStatus()['diagnostics_upload'] ?? [];
+            $info = $this->Api('/api/wake-diag', ['action' => 'configure_upload', 'url' => trim($url), 'enabled' => $enabled], 5);
+            $this->UpdateFormField('DiagnosticsAddress', 'value', $info['url'] ?? trim($url));
+            $this->UpdateFormField('DiagnosticsCloudWords', 'enabled', (bool) ($info['active'] ?? false));
+            $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $enabled ? 'Diagnose-Upload aktiv.' : 'Diagnose-Upload aus.');
+        } catch (RuntimeException $error) {
+            if (isset($status['url'])) $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url']);
+            if (isset($status['enabled'])) $this->UpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
+            $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $error->getMessage());
+        }
+    }
+
+    public function SetDiagnosticsCloudWords(bool $enabled): void
+    {
+        $status = [];
+        try {
+            $status = $this->PairedStatus()['diagnostics_upload'] ?? [];
+            $this->Api('/api/wake-diag', ['action' => 'configure_cloud_words', 'enabled' => $enabled], 5);
+            $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', 'Einstellung gespeichert.');
+        } catch (RuntimeException $error) {
+            if (isset($status['cloud_words'])) $this->UpdateFormField('DiagnosticsCloudWords', 'value', $status['cloud_words']);
+            $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $error->getMessage());
+        }
     }
 
     private function PairedStatus(): array
@@ -645,12 +974,12 @@ class ESPSprachassistent extends IPSModule
 
     public function RequestAction($Ident, $Value)
     {
-        if ($Ident !== 'Music' || !is_string($Value) || strlen($Value) > 4096) {
-            throw new RuntimeException('Ungültige Musikanfrage.');
+        if (!in_array($Ident, ['Music', 'Device'], true) || !is_string($Value) || strlen($Value) > 4096) {
+            throw new RuntimeException('Ungültige Anfrage.');
         }
         $request = json_decode($Value, true, 12);
         if (!is_array($request)) {
-            throw new RuntimeException('Ungültige Musikanfrage.');
+            throw new RuntimeException('Ungültige Anfrage.');
         }
         $id = $request['request_id'] ?? null;
         if (!is_string($id) || !preg_match('/\A[a-z0-9-]{1,80}\z/', $id)) {
@@ -659,11 +988,36 @@ class ESPSprachassistent extends IPSModule
 
         $reply = ['request_id' => $id];
         try {
-            $reply['result'] = $this->MusicRequest($request);
+            $reply['result'] = $Ident === 'Music' ? $this->MusicRequest($request) : $this->DeviceRequest($request);
         } catch (RuntimeException $error) {
             $reply['error'] = $error->getMessage();
         }
         $this->UpdateVisualizationValue(json_encode($reply, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
+    private function DeviceRequest(array $request): array
+    {
+        if (!$this->ShowDeviceTile()) throw new RuntimeException('Die Gerätekachel ist nicht aktiviert.');
+        $status = $this->PairedStatus();
+        $action = $request['action'] ?? '';
+        if ($action === 'mark_wake') {
+            $id = $request['id'] ?? null;
+            if (!is_int($id) || $id < 1) throw new RuntimeException('Ungültige Weckwortprüfung.');
+            $this->Api('/api/wake', ['confirm_cloud_wake' => $id], 5);
+            $status = $this->PairedStatus();
+        } elseif ($action !== 'state') {
+            throw new RuntimeException('Unbekannte Geräteaktion.');
+        }
+        $history = $status['wake']['cloud_history'] ?? [];
+        return [
+            'summary' => $this->DeviceSummary($status),
+            'firmware' => $this->GetBuffer('LastFirmwareVersion'),
+            'active' => (bool) ($status['active'] ?? false),
+            'settings' => $this->DeviceSettings($status),
+            'wake_history' => array_values(array_map(static fn (array $item): array =>
+                array_intersect_key($item, array_flip(['id', 'epoch', 'state', 'text', 'user_confirmed'])),
+                array_filter(array_slice($history, 0, 16), 'is_array'))),
+        ];
     }
 
     private function MusicRequest(array $request): array

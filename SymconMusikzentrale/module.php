@@ -73,7 +73,10 @@ class SymconMusikzentrale extends IPSModule
 
     private function Sources(): array
     {
-        return [MusicCatalog::RADIO['id'] => MusicCatalog::RADIO] + $this->Attribute('Sources');
+        return [MusicCatalog::RADIO['id'] => MusicCatalog::RADIO] + array_filter(
+            $this->Attribute('Sources'),
+            static fn (array $source): bool => $source['enabled'] ?? true
+        );
     }
 
     private function Player(array $targets, string $id): array
@@ -87,7 +90,7 @@ class SymconMusikzentrale extends IPSModule
     private function Server(array $target): array
     {
         $sourceId = $target['source_id'] ?? '';
-        return $sourceId === '' ? [] : ($this->Sources()[$sourceId] ??
+        return $sourceId === '' ? [] : ($this->Attribute('Sources')[$sourceId] ??
             throw new RuntimeException('Der LMS-Server dieses Players ist nicht mehr eingerichtet.'));
     }
 
@@ -130,14 +133,37 @@ class SymconMusikzentrale extends IPSModule
                     // An advertisement is insufficient to admit a device.
                 }
             }
-            foreach ($this->Sources() as $server) {
+            $saved = $this->Attribute('Sources');
+            $catalog = new MusicCatalog($network);
+            $checked = [];
+            $deadline = microtime(true) + 6;
+            foreach ($sources as $candidate) {
+                if (microtime(true) >= $deadline) break;
+                $provider = $candidate['provider'];
+                if (!in_array($provider, ['lms', 'plex'], true)) continue;
+                try {
+                    $url = MusicNetwork::endpoint($candidate['url']);
+                    $id = MusicPlayers::id($provider, $url);
+                    if (isset($checked[$id]) || isset($saved[$id])) continue;
+                    $checked[$id] = true;
+                    $server = ['id' => $id, 'provider' => $provider, 'url' => $url,
+                        'name' => $candidate['name'], 'token' => '', 'user' => '', 'password' => '', 'enabled' => true];
+                    $catalog->probe($server);
+                    $saved[$id] = $server;
+                } catch (RuntimeException) {
+                    // Keep servers requiring configuration in the discovery list.
+                }
+            }
+            foreach ($saved as $server) {
                 if ($server['provider'] !== 'lms') continue;
                 try {
                     foreach ($api->discoverLms($server) as $target) $this->RememberPlayer($players, $target);
                 } catch (RuntimeException) {}
             }
             $this->StoreBuffer('DiscoveredSources', $sources);
+            $this->Store('Sources', $saved);
             $this->Store('Players', $players);
+            $this->PublishMusicConfiguration();
             $this->ReloadForm();
             return sprintf('%d Musikserver gefunden. %d Player in der Liste.', count($sources), count($players));
         } catch (RuntimeException $error) {
@@ -149,7 +175,7 @@ class SymconMusikzentrale extends IPSModule
     {
         $old = $players[$target['id']] ?? [];
         if ($target['name'] === '') $target['name'] = $old['name'] ?? $target['uid'];
-        $players[$target['id']] = $target + ['allowed' => $old['allowed'] ?? false, 'av' => $old['av'] ?? ''];
+        $players[$target['id']] = $target + ['allowed' => $old['allowed'] ?? true, 'av' => $old['av'] ?? ''];
     }
 
     public function SaveMusicServer(string $provider, string $url, string $name, string $token, string $user, string $password): string
@@ -167,7 +193,8 @@ class SymconMusikzentrale extends IPSModule
                 'name' => trim($name) ?: (string) ($prior['name'] ?? strtoupper($provider)),
                 'token' => $provider === 'plex' ? ($token ?: ($prior['token'] ?? '')) : '',
                 'user' => $provider === 'lms' ? ($user ?: ($prior['user'] ?? '')) : '',
-                'password' => $provider === 'lms' ? ($password ?: ($prior['password'] ?? '')) : ''];
+                'password' => $provider === 'lms' ? ($password ?: ($prior['password'] ?? '')) : '',
+                'enabled' => $prior['enabled'] ?? true];
             (new MusicCatalog($this->Network()))->probe($source);
             $players = $this->Attribute('Players');
             if ($provider === 'lms') {
@@ -220,8 +247,9 @@ class SymconMusikzentrale extends IPSModule
             $targets = $this->Attribute('Players');
             $this->RememberPlayer($targets, $target);
             $this->Store('Players', $targets);
+            $this->PublishMusicConfiguration();
             $this->ReloadForm();
-            return 'Player gefunden. Du kannst ihn jetzt freigeben.';
+            return 'Player gefunden und in der Liste aktualisiert.';
         } catch (RuntimeException $error) {
             return $error->getMessage();
         }
@@ -232,16 +260,27 @@ class SymconMusikzentrale extends IPSModule
         $targets = $this->Attribute('Players');
         if (!isset($targets[$id])) return 'Bitte einen Player wählen.';
         $targets[$id]['allowed'] = $allowed;
-        if ($allowed) {
-            $status = $this->ReadPlayer($targets[$id], $targets);
-            if (!($status['status_known'] ?? false)) {
-                return 'Der Player ist momentan nicht erreichbar. Die Freigabe wurde nicht bestätigt.';
-            }
-        }
         $this->Store('Players', $targets);
         $this->PublishMusicConfiguration();
-        $this->ReloadForm();
         return $allowed ? 'Player freigegeben.' : 'Player ausgeblendet.';
+    }
+
+    public function SetMusicServerEnabled(string $id, bool $enabled): void
+    {
+        $sources = $this->Attribute('Sources');
+        if (!isset($sources[$id])) return;
+        $sources[$id]['enabled'] = $enabled;
+        $this->Store('Sources', $sources);
+        $this->PublishMusicConfiguration();
+    }
+
+    private static function MusicCheckbox(string $kind, string $id, string $caption, bool $value, bool $editable): array
+    {
+        $name = $kind . str_replace('-', '_', $id);
+        $method = $kind === 'Server' ? 'SetMusicServerEnabled' : 'SetPlayerAllowed';
+        return ['type' => 'CheckBox', 'name' => $name, 'caption' => $caption, 'value' => $value,
+            'enabled' => $editable, 'onChange' => sprintf('MUSIKZENTRALE_%s($id, %s, $%s);',
+                $method, var_export($id, true), $name)];
     }
 
     private static function Choices(array $rows, bool $placeholder = true): array
@@ -254,18 +293,23 @@ class SymconMusikzentrale extends IPSModule
     public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
-        $servers = array_map(static fn (array $server): array => [
-            'id' => $server['id'],
-            'name' => $server['name'] . ' · ' . strtoupper($server['provider']) . ' · ' . $server['url'] .
-                ($server['saved'] ? ' (gespeichert)' : ''),
-        ], $this->MusicServerRows());
-        $players = array_map(
-            static fn ($player) => ['id' => $player['id'], 'name' => $player['name'] . ' · ' .
-                strtoupper($player['provider']) . ($player['allowed'] ? ' · freigegeben' : ' · Freigabe ausstehend')],
-            $this->Attribute('Players')
-        );
-        $form['actions'][1]['items'][0]['options'] = self::Choices($servers);
-        $form['actions'][2]['items'][2]['options'] = self::Choices($players);
+        $servers = $this->MusicServerRows();
+        $form['actions'][1]['items'][1]['options'] = self::Choices(array_map(
+            static fn (array $server): array => ['id' => $server['id'],
+                'name' => $server['name'] . ' · ' . strtoupper($server['provider']) . ' · ' . $server['url']],
+            $servers
+        ));
+        array_splice($form['actions'][1]['items'], 0, 1, array_map(
+            static fn (array $server): array => self::MusicCheckbox('Server', $server['id'],
+                $server['name'] . ' · ' . strtoupper($server['provider']) . ($server['saved'] ? '' : ' · Einrichtung erforderlich'),
+                $server['enabled'], $server['saved']),
+            array_values($servers)
+        ));
+        array_splice($form['actions'][2]['items'], 0, 1, array_map(
+            static fn (array $player): array => self::MusicCheckbox('Player', $player['id'],
+                $player['name'] . ' · ' . strtoupper($player['provider']), $player['allowed'], true),
+            array_values($this->Attribute('Players'))
+        ));
         $defaults = $this->Attribute('SpeakerDefaults');
         foreach (IPS_GetInstanceListByModuleID(self::SPEAKER) as $instance) {
             $form['actions'][3]['items'][1]['options'][] = ['caption' => IPS_GetName($instance), 'value' => $instance];
@@ -301,7 +345,7 @@ class SymconMusikzentrale extends IPSModule
     {
         $rows = array_map(static fn (array $server): array => [
             'id' => $server['id'], 'provider' => $server['provider'], 'url' => $server['url'],
-            'name' => $server['name'], 'saved' => true,
+            'name' => $server['name'], 'saved' => true, 'enabled' => $server['enabled'] ?? true,
         ], $this->Attribute('Sources'));
         foreach ($this->BufferArray('DiscoveredSources') as $server) {
             try {
@@ -312,7 +356,7 @@ class SymconMusikzentrale extends IPSModule
             $id = MusicPlayers::id($server['provider'], $url);
             $rows[$id] ??= [
                 'id' => $id, 'provider' => $server['provider'], 'url' => $url,
-                'name' => $server['name'], 'saved' => false,
+                'name' => $server['name'], 'saved' => false, 'enabled' => false,
             ];
         }
         return $rows;
@@ -615,7 +659,8 @@ class SymconMusikzentrale extends IPSModule
         $targetIds = array_values(array_intersect($selection['targets'] ?? [], array_keys($permitted)));
         $seen = $this->Snapshot();
         return [
-            'enabled' => true, 'voice_active' => false, 'source_ids' => $sourceIds ?: ['radio'],
+            'enabled' => true, 'voice_active' => false,
+            'source_ids' => $sourceIds ?: (isset($selection['sources']) ? ['radio'] : array_slice(array_keys($sources), 0, 4)),
             'target_ids' => $targetIds ?: array_slice(array_keys($permitted), 0, 1),
             'sources' => array_values(array_map(static fn ($s) => array_intersect_key($s, array_fill_keys(['id', 'name', 'provider', 'url'], true)), $sources)),
             'targets' => array_values(array_map(static fn ($t) => [
@@ -751,6 +796,129 @@ class SymconMusikzentrale extends IPSModule
         $request = ['action' => 'control', 'command' => $command];
         if ($targetId !== '') $request['target_id'] = $targetId;
         $this->MusicRequest($request);
+    }
+
+    public function VoiceMusic(string $json): string
+    {
+        $request = strlen($json) <= 4096 ? json_decode($json, true, 12) : null;
+        $result = ['handled' => true, 'ok' => false, 'error' => 'Ungültige Musikanfrage.'];
+        if (is_array($request) && is_string($request['tool'] ?? null) && is_array($request['arguments'] ?? null)) {
+            try {
+                $result = ['handled' => true, 'ok' => true] + $this->VoiceMusicRequest($request['tool'], $request['arguments']);
+            } catch (RuntimeException $error) {
+                $result['error'] = $error->getMessage();
+            }
+        }
+        return json_encode($result, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    private function VoiceMusicRequest(string $tool, array $args): array
+    {
+        $state = $this->MusicRequest(['action' => 'state']);
+        $ids = $args['target_ids'] ?? [];
+        $sources = $args['source_ids'] ?? [];
+        if (!is_array($ids) || !is_array($sources)) throw new RuntimeException('Ungültige Musikquelle oder Playerauswahl.');
+        switch ($tool) {
+            case 'music_sources':
+                if (($args['action'] ?? '') === 'default') {
+                    $state = $this->MusicRequest(['action' => 'sources', 'source_ids' => $sources]);
+                    $this->PublishMusicConfiguration();
+                }
+                return ['servers' => $state['sources'], 'default_sources' => $state['source_ids'], 'remember_last' => true];
+            case 'music_targets':
+                if (($args['action'] ?? '') === 'select') {
+                    $state = $this->MusicRequest(['action' => 'targets', 'target_ids' => $ids]);
+                    $this->PublishMusicConfiguration();
+                }
+                $targets = array_map(static fn ($row) => $row + ['allowed' => true], $state['targets']);
+                return ['targets' => $targets, 'last_targets' => $state['target_ids'],
+                    'outputs' => array_values(array_filter($state['outputs'], static fn ($row) =>
+                        !$ids || in_array($row['target_id'], $ids, true)))];
+            case 'music_status':
+            case 'music_test':
+                return ['outputs' => $state['outputs'], 'last_targets' => $state['target_ids'], 'search_sources' => $state['sources']];
+            case 'music_search':
+                if ($sources && ($args['remember_source'] ?? false)) {
+                    $this->MusicRequest(['action' => 'sources', 'source_ids' => $sources]);
+                    $this->PublishMusicConfiguration();
+                }
+                return $this->MusicRequest(['action' => 'search', 'source_ids' => $sources ?: $state['source_ids']] + $args);
+            case 'music_browse':
+                return $this->MusicRequest(['action' => 'browse'] + $args);
+            case 'music_play':
+                $selected = $ids ?: ($this->Attribute('Selection')['targets'] ?? []);
+                $this->MusicRequest(['action' => 'play', 'target_ids' => $selected] + $args);
+                $this->SetBuffer('VoicePausedGroup', '');
+                $this->PublishMusicConfiguration();
+                return ['target_name' => $this->TargetNames($state, $selected), 'state' => 'buffering'];
+            case 'music_radio_resume':
+            case 'music_control':
+                return $this->VoiceTransport($tool, $args, $state);
+            case 'music_group':
+                $action = $args['action'] ?? '';
+                if (!in_array($action, ['group_join', 'group_leave'], true)) throw new RuntimeException('Ungültige Gruppenaktion.');
+                $tid = self::Text($args['target_id'] ?? null);
+                $target = $this->Player($this->Attribute('Players'), $tid);
+                [$leader, $members] = $this->Group($target, $this->Attribute('Players'), null);
+                $this->MusicRequest(['action' => $action, 'target_id' => $leader['id'],
+                    'member_id' => $args['member_id'] ?? '', 'expected_members' => $members]);
+                $this->PublishMusicConfiguration();
+                return ['target_name' => $leader['name']];
+        }
+        throw new RuntimeException('Unbekannter Musikbefehl.');
+    }
+
+    private function TargetNames(array $state, array $ids): string
+    {
+        $names = array_column($state['targets'], 'name', 'id');
+        return implode(', ', array_intersect_key($names, array_fill_keys($ids, true)));
+    }
+
+    private function VoiceTransport(string $tool, array $args, array $state): array
+    {
+        $radio = $tool === 'music_radio_resume';
+        $command = $radio ? 'resume' : ($args['action'] ?? '');
+        if (!in_array($command, ['pause', 'resume', 'stop', 'next', 'previous'], true)) {
+            throw new RuntimeException('Ungültiger Wiedergabebefehl.');
+        }
+        $ids = $args['target_ids'] ?? [];
+        $paused = $this->GetBuffer('VoicePausedGroup');
+        if ($radio && $paused === '' && $ids === []) {
+            $last = $this->Attribute('LastRadio');
+            if (!$last) throw new RuntimeException('Ein Radiosender muss zuerst ausgewählt werden.');
+            $this->MusicRequest(['action' => 'radio']);
+            $this->PublishMusicConfiguration();
+            return ['target_name' => $this->TargetNames($state, $last['target_ids']), 'state' => 'buffering'];
+        }
+        if ($ids === [] && $paused !== '' && $command === 'resume') $ids = [$paused];
+        if ($ids === [] && in_array($command, ['pause', 'stop'], true)) {
+            $playing = array_filter($state['outputs'], static fn ($row) =>
+                ($row['status_known'] ?? false) && !($row['stale'] ?? false) &&
+                in_array($row['state'] ?? '', ['playing', 'buffering'], true));
+            $ids = array_values(array_unique(array_map(static fn ($row) => $row['group_id'] ?? $row['target_id'], $playing)));
+            if (count($ids) > 1) throw new RuntimeException('Mehrere Ausgaben spielen. Bitte einen Lautsprecher nennen.');
+            if ($ids === []) throw new RuntimeException('Keine laufende Wiedergabe gefunden.');
+        }
+        if ($ids === [] || $ids === ['active'] || $ids === ['last']) {
+            $ids = $this->Attribute('Selection')['targets'] ?? [];
+        }
+        if ($radio && ($paused === '' || ($args['target_ids'] ?? []) !== [])) {
+            $last = $this->Attribute('LastRadio');
+            if (!$last) throw new RuntimeException('Ein Radiosender muss zuerst ausgewählt werden.');
+            $this->MusicRequest(['action' => 'play', 'target_ids' => $ids] + $last);
+            $this->PublishMusicConfiguration();
+            return ['target_name' => $this->TargetNames($state, $ids), 'state' => 'buffering'];
+        }
+        $selected = $ids[0] ?? throw new RuntimeException('Bitte einen Lautsprecher nennen.');
+        $input = ['action' => 'transport', 'command' => $command, 'target_id' => $selected, 'grouped' => true];
+        if (count($ids) > 1) $input['expected_members'] = $ids;
+        $this->MusicRequest($input);
+        if ($command === 'pause') $this->SetBuffer('VoicePausedGroup', $selected);
+        elseif ($command === 'resume' || $command === 'stop') $this->SetBuffer('VoicePausedGroup', '');
+        $this->PublishMusicConfiguration();
+        return ['target_name' => $this->TargetNames($state, $ids), 'state' => match ($command) {
+            'pause' => 'paused', 'stop' => 'stopped', default => 'changed',
+        }];
     }
 
     public function RequestAction($Ident, $Value)

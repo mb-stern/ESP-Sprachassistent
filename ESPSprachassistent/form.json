@@ -2,13 +2,13 @@
   "elements": [
     {"type": "ValidationTextBox", "name": "Address", "caption": "Lokale Adresse des ESP-Lautsprechers"},
     {"type": "PasswordTextBox", "name": "WebPassword", "caption": "Web-Passwort des ESP (optional)"},
-    {"type": "ValidationTextBox", "name": "SymconAddress", "caption": "Lokale Symcon-Adresse für den Webhook (optional)"},
-    {"type": "CheckBox", "name": "UseSharedDefaults", "caption": "Bei der ersten Kopplung die Standards der Musikzentrale übernehmen"},
     {"type": "CheckBox", "name": "PreferredMusicTile", "caption": "Diesen ESP für die Musikzentrale bevorzugen"},
-    {"type": "Label", "caption": "Die ESP-Adresse übernehmen und «ESP koppeln» wählen. Ist am Gerät ein Web-Passwort gesetzt, dieses ebenfalls eintragen. Ab Beta 0.50.81 ist die direkte Kopplung im lokalen Netz auch ohne Passwort möglich."}
+    {"type": "CheckBox", "name": "DeviceTile", "caption": "Kachel für Gerätestatus und Weckwortprüfung anzeigen"},
+    {"type": "Label", "caption": "Die ESP-Adresse übernehmen und «ESP koppeln» wählen. Symcon übermittelt seine Adresse automatisch."}
   ],
   "actions": [
-    {"type": "Button", "caption": "ESP koppeln", "onClick": "echo ESPVOICE_PairDevice($id);"},
-    {"type": "Button", "caption": "Kopplung prüfen", "onClick": "echo ESPVOICE_CheckPairing($id);"}
+    {"type": "Button", "caption": "ESP koppeln", "onClick": "ESPVOICE_PairDevice($id);"},
+    {"type": "Label", "name": "LinkStatus", "caption": "Bitte die ESP-Adresse übernehmen."},
+    {"type": "Label", "name": "DeviceSummary", "caption": "Firmware unbekannt · Kein Abgleich"}
   ]
 }

@@ -3,6 +3,7 @@
   "actions": [
     {"type":"Button","caption":"Im lokalen Netz suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"},
     {"type":"ExpansionPanel","caption":"Musikserver","items":[
+      {"type":"RowLayout","name":"MusicServerList","items":[]},
       {"type":"Select","name":"MusicServer","caption":"Musikserver auswählen","options":[],"onChange":"MUSIKZENTRALE_ChooseMusicServer($id, $MusicServer);"},
       {"type":"Select","name":"Provider","caption":"Servertyp","options":[{"caption":"Plex","value":"plex"},{"caption":"LMS","value":"lms"}],"value":"lms","onChange":"MUSIKZENTRALE_ChangeMusicProvider($id, $Provider, $MusicServer ?? '');"},
       {"type":"ValidationTextBox","name":"ServerUrl","caption":"Lokale Serveradresse mit Port"},
@@ -14,15 +15,13 @@
       {"type":"Button","name":"DeleteServerAccess","caption":"Serverzugang löschen","enabled":false,"onClick":"echo MUSIKZENTRALE_DeleteSelectedMusicServer($id, $MusicServer ?? '', $Provider, $ServerUrl);"},
       {"type":"Label","caption":"Radio Browser ist bereits als Quelle verfügbar. Leere Zugangsfelder behalten gespeicherte Werte."}
     ]},
-    {"type":"ExpansionPanel","caption":"Player freigeben","items":[
+    {"type":"ExpansionPanel","caption":"Player","items":[
+      {"type":"RowLayout","name":"MusicPlayerList","items":[]},
       {"type":"ValidationTextBox","name":"PlayerIp","caption":"Sonos- oder Bose-IPv4-Adresse (optional)"},
-      {"type":"Button","caption":"Player an dieser Adresse suchen","onClick":"echo MUSIKZENTRALE_AddPlayer($id, $PlayerIp);"},
-      {"type":"Select","name":"Player","caption":"Gefundener Player","options":[]},
-      {"type":"Button","caption":"Freigabe bestätigen","onClick":"echo MUSIKZENTRALE_SetPlayerAllowed($id, $Player, true);"},
-      {"type":"Button","caption":"Freigabe aufheben","onClick":"echo MUSIKZENTRALE_SetPlayerAllowed($id, $Player, false);"}
+      {"type":"Button","caption":"Player an dieser Adresse suchen","onClick":"echo MUSIKZENTRALE_AddPlayer($id, $PlayerIp);"}
     ]},
     {"type":"ExpansionPanel","caption":"Standards für neue ESP-Lautsprecher","items":[
-      {"type":"Label","caption":"Bei der ersten Kopplung übernehmen neue ESPs auf Wunsch diese Standards. Gerätename und Raum bleiben individuell."},
+      {"type":"Label","caption":"Neue ESPs übernehmen diese Einstellungen bei der ersten Kopplung. Gerätename und Raum bleiben individuell."},
       {"type":"Select","name":"DefaultSpeaker","caption":"Einstellungen von einem gekoppelten ESP übernehmen","options":[{"caption":"Geräteeinstellungen beibehalten","value":0}],"value":0},
       {"type":"ValidationTextBox","name":"DefaultMcpAddress","caption":"Gemeinsame MCP-Adresse (optional)"},
       {"type":"PasswordTextBox","name":"DefaultMcpToken","caption":"Gemeinsamer MCP-Token (optional)"},

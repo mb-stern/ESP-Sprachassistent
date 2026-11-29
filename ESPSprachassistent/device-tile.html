@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sprachassistent</title>
+    <style>
+        :root { color-scheme: dark; font: 16px system-ui, sans-serif; }
+        body { margin: 0; color: #f4f8fa; background: #14242d; }
+        main { padding: 1rem; max-width: 52rem; margin: auto; }
+        h1, h2 { margin: 0 0 .65rem; }
+        h1 { font-size: 1.25rem; }
+        h2 { font-size: 1rem; }
+        header p { margin: .35rem 0; }
+        section, details { margin-top: 1rem; border: 1px solid #426171; border-radius: .45rem; padding: .8rem; }
+        summary { cursor: pointer; font-weight: 600; }
+        button { cursor: pointer; font: inherit; padding: .35rem; max-width: 100%; }
+        ul { list-style: none; margin: 0; padding: 0; }
+        li, dl div { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .7rem; padding: .45rem 0; }
+        li + li { border-top: 1px solid #426171; }
+        dt { flex: 1; }
+        dd { margin: 0; color: #bacdd5; overflow-wrap: anywhere; }
+        time, #activity { color: #bacdd5; }
+        .words { flex: 1; min-width: 7rem; overflow-wrap: anywhere; }
+        #notice { color: #ffd59b; }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>Sprachassistent</h1>
+        <p id="summary" role="status">ESP-Status wird geladen …</p>
+        <p id="activity"></p>
+        <p id="notice" role="status" hidden></p>
+    </header>
+    <section aria-labelledby="history-title">
+        <h2 id="history-title">Letzte Weckwortprüfungen</h2>
+        <p id="empty">Keine Prüfungen vorhanden.</p>
+        <ul id="history"></ul>
+    </section>
+    <details>
+        <summary>Geräteeinstellungen</summary>
+        <dl id="settings"></dl>
+    </details>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const pending = new Map();
+const session = Math.random().toString(36).slice(2);
+let sequence = 0;
+let busy = false;
+let requestQueue = Promise.resolve();
+let lastFirmware = '';
+let settingsSignature = '';
+let historySignature = '';
+
+function handleMessage(message) {
+    if (typeof message === 'string') {
+        try { message = JSON.parse(message); } catch { return; }
+    }
+    const entry = message && pending.get(message.request_id);
+    if (!entry) return;
+    pending.delete(message.request_id);
+    clearTimeout(entry.timeout);
+    if (message.error) entry.reject(new Error(message.error));
+    else entry.resolve(message.result);
+}
+
+function run(action, data = {}) {
+    if (busy && action === 'state') return Promise.resolve();
+    busy = true;
+    const next = requestQueue.then(() => request(action, data));
+    requestQueue = next;
+    return next.finally(() => { if (requestQueue === next) busy = false; });
+}
+
+async function request(action, data) {
+    const id = session + '-' + ++sequence;
+    try {
+        const state = await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                pending.delete(id);
+                reject(new Error('Symcon hat den ESP nicht rechtzeitig erreicht.'));
+            }, 12000);
+            pending.set(id, {resolve, reject, timeout});
+            try {
+                requestAction('Device', JSON.stringify({action, request_id: id, ...data}));
+            } catch (error) {
+                clearTimeout(timeout);
+                pending.delete(id);
+                reject(error);
+            }
+        });
+        if (state.firmware) lastFirmware = state.firmware;
+        el('summary').textContent = state.summary;
+        el('activity').textContent = state.active ? 'Gespräch aktiv' : 'Bereit';
+        el('notice').hidden = true;
+        renderSettings(state.settings);
+        renderHistory(state.wake_history);
+    } catch (error) {
+        if (action === 'state') {
+            el('summary').textContent = (lastFirmware ? 'Firmware ' + lastFirmware + ' · ' : '') + 'Kein aktueller Abgleich mit dem ESP';
+            el('activity').textContent = '';
+        }
+        el('notice').textContent = error.message;
+        el('notice').hidden = false;
+    }
+}
+
+function renderSettings(fields) {
+    const signature = JSON.stringify(fields);
+    if (signature === settingsSignature) return;
+    settingsSignature = signature;
+    el('settings').replaceChildren(...Object.values(fields).map(field => {
+        const row = document.createElement('div');
+        const caption = document.createElement('dt');
+        const value = document.createElement('dd');
+        caption.textContent = field.caption;
+        if (field.type === 'CheckBox') value.textContent = field.value ? 'Ein' : 'Aus';
+        else if (field.type === 'Select') value.textContent = field.options.find(option => option.value === field.value)?.caption || '—';
+        else value.textContent = String(field.value) + (field.suffix ? ' ' + field.suffix : '');
+        row.append(caption, value);
+        return row;
+    }));
+}
+
+function renderHistory(history) {
+    const signature = JSON.stringify(history);
+    if (signature === historySignature) return;
+    historySignature = signature;
+    el('empty').hidden = history.length > 0;
+    const verdicts = {accepted: 'Bestätigt', rejected: 'Abgewiesen', timeout: 'Zeitlimit', error: 'Verbindungsfehler'};
+    el('history').replaceChildren(...history.map(item => {
+        const row = document.createElement('li');
+        const when = document.createElement('time');
+        when.textContent = item.epoch > 0 ? new Date(item.epoch * 1000).toLocaleTimeString('de-CH') : '—';
+        const words = document.createElement('span');
+        words.className = 'words';
+        words.textContent = item.text || '—';
+        const verdict = document.createElement('span');
+        verdict.textContent = item.user_confirmed ? 'Als Weckwort markiert' : (verdicts[item.state] || '—');
+        row.append(when, words, verdict);
+        if (item.state === 'rejected' && !item.user_confirmed && Number.isInteger(item.id)) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'War ein Weckwort';
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                try { await run('mark_wake', {id: item.id}); } finally { button.disabled = false; }
+            });
+            row.append(button);
+        }
+        return row;
+    }));
+}
+
+function refresh() { if (!document.hidden) void run('state'); }
+document.addEventListener('visibilitychange', refresh);
+window.addEventListener('focus', refresh);
+setInterval(refresh, 6000);
+refresh();
+</script>
+</body>
+</html>
