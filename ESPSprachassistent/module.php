@@ -35,8 +35,8 @@ class ESPSprachassistent extends IPSModule
         parent::ApplyChanges();
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
         if (IPS_GetKernelRunlevel() === KR_READY) {
-            $this->RestoreLinkHook();
-            $this->RefreshMusicTile();
+            // Symcon can call ApplyChanges while the instance interfaces are still being created.
+            $this->SetBuffer('RestoreLinkOnTick', '1');
             $this->SetTimerInterval('MusicTile', 5000);
         }
     }
@@ -70,10 +70,19 @@ class ESPSprachassistent extends IPSModule
         sort($ids, SORT_NUMERIC);
         $first = 0;
         foreach ($ids as $id) {
-            if (trim((string) IPS_GetProperty($id, 'Address')) === '') {
+            $own = $id === $this->InstanceID;
+            if (!$own) {
+                $status = @IPS_GetInstance($id)['InstanceStatus'] ?? IS_NOTCREATED;
+                if (in_array($status, [IS_CREATING, IS_DELETING, IS_NOTCREATED], true)) {
+                    continue;
+                }
+            }
+            $address = $own ? $this->ReadPropertyString('Address') : @IPS_GetProperty($id, 'Address');
+            if (trim((string) $address) === '') {
                 continue;
             }
-            if (@IPS_GetProperty($id, 'PreferredMusicTile')) {
+            $preferred = $own ? $this->ReadPropertyBoolean('PreferredMusicTile') : @IPS_GetProperty($id, 'PreferredMusicTile');
+            if ($preferred) {
                 return $id;
             }
             $first = $first ?: $id;
@@ -83,6 +92,13 @@ class ESPSprachassistent extends IPSModule
 
     public function RefreshMusicTile(): void
     {
+        if (IPS_GetKernelRunlevel() !== KR_READY) {
+            return;
+        }
+        if ($this->GetBuffer('RestoreLinkOnTick') === '1') {
+            $this->SetBuffer('RestoreLinkOnTick', '');
+            $this->RestoreLinkHook();
+        }
         $type = $this->MusicTileOwner() === $this->InstanceID
             ? (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1)
             : 0;

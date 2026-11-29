@@ -93,8 +93,12 @@ class ESPSprachassistentDiscovery extends IPSModule
         $ids = [];
         $addresses = [];
         foreach (IPS_GetInstanceListByModuleID(self::DEVICE_MODULE) as $instance) {
-            $id = strtolower((string) IPS_GetProperty($instance, 'DeviceID'));
-            $address = (string) IPS_GetProperty($instance, 'Address');
+            $status = @IPS_GetInstance($instance)['InstanceStatus'] ?? IS_NOTCREATED;
+            if (in_array($status, [IS_CREATING, IS_DELETING, IS_NOTCREATED], true)) {
+                continue;
+            }
+            $id = strtolower((string) @IPS_GetProperty($instance, 'DeviceID'));
+            $address = (string) @IPS_GetProperty($instance, 'Address');
             $address = preg_replace('~\Ahttp://|(?::80)?/?\z~i', '', trim($address));
             if ($id !== '') {
                 $ids[$id] = $instance;
