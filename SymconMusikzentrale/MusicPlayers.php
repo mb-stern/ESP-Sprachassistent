@@ -30,6 +30,7 @@ final class MusicPlayers
             $targets[$id] = [
                 'id' => $id, 'uid' => $uid, 'provider' => 'lms', 'name' => (string) ($player['name'] ?? $uid),
                 'url' => $server['url'], 'source_id' => $server['id'],
+                'model' => trim((string) ($player['modelname'] ?? '')) ?: (string) ($player['model'] ?? ''),
                 'available' => (bool) ($player['connected'] ?? true),
             ];
         }
@@ -51,6 +52,7 @@ final class MusicPlayers
                     return [
                         'id' => self::id('sonos', $uid), 'uid' => $uid, 'provider' => 'sonos', 'url' => $sonos,
                         'name' => 'Sonos ' . (MusicNetwork::node($xml, 'roomName') ?: MusicNetwork::node($xml, 'friendlyName')),
+                        'model' => MusicNetwork::node($xml, 'modelName'),
                         'av' => $sonos . '/MediaRenderer/AVTransport/Control',
                         'render' => $sonos . '/MediaRenderer/RenderingControl/Control', 'available' => true,
                     ];
@@ -63,13 +65,15 @@ final class MusicPlayers
         $info = MusicNetwork::xml($this->net->request($base . '/info', null, [], [], 800)['body']);
         $uid = (string) ($info['deviceID'] ?? '');
         $name = MusicNetwork::node($info, 'name');
+        $model = MusicNetwork::node($info, 'type');
         if ($info->getName() !== 'info' || !preg_match('/\A[A-Za-z0-9:-]{6,48}\z/', $uid) ||
-            stripos(MusicNetwork::node($info, 'type'), 'SoundTouch') === false) {
+            stripos($model, 'SoundTouch') === false) {
             throw new RuntimeException('Kein kompatibler Sonos- oder Bose-SoundTouch-Player erreichbar.');
         }
         $target = [
             'id' => self::id('bose', $uid), 'uid' => $uid, 'provider' => 'bose',
             'name' => $name !== '' ? 'Bose ' . $name : 'Bose SoundTouch', 'url' => $base, 'available' => true,
+            'model' => $model,
             'av' => 'http://' . $host . ':8091/AVTransport/Control',
         ];
         if ($description !== '' && MusicNetwork::localResource($base, $description) === $description) {

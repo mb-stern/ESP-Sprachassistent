@@ -24,7 +24,8 @@
           {"name":"Ident","caption":"","width":"0px","visible":false,"add":""},
           {"name":"Enabled","caption":"Aktiv","width":"65px","align":"center","add":true,"edit":{"type":"CheckBox"}},
           {"name":"Name","caption":"Name","width":"auto","add":""},
-          {"name":"Provider","caption":"Typ","width":"75px","add":""},
+          {"name":"Provider","caption":"System","width":"75px","add":""},
+          {"name":"Model","caption":"Gerätetyp","width":"165px","add":""},
           {"name":"Address","caption":"Adresse / LMS-Server","width":"220px","add":""}
         ],
         "values":[],

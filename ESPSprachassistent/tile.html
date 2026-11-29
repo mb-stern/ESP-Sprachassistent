@@ -393,19 +393,29 @@ function renderTargets(system = '', selected = null) {
 }
 
 function drawTargetChoices(selected) {
-    choices(el('targets'), state.targets.filter(target => systemFor(target) === el('system').value),
+    const targets = state.targets.filter(target => systemFor(target) === el('system').value);
+    choices(el('targets'), targets.map(target => ({...target, name: targetLabel(target, targets)})),
         Array.isArray(selected) ? selected : state.target_ids);
 }
 
-function selectionLabel(rows, selected) {
-    return selected.map(id => rows.find(row => row.id === id)?.name || 'Nicht verfügbar').join(' + ') || 'Bitte wählen';
+function targetLabel(target, peers) {
+    const model = target.model && !target.name.toLowerCase().includes(target.model.toLowerCase()) ? target.model : '';
+    const same = target.address && peers.some(other => other.id !== target.id && other.name === target.name && other.model === target.model);
+    return [target.name, model, same ? target.address : ''].filter(Boolean).join(' · ');
+}
+
+function selectionLabel(rows, selected, label = row => row.name) {
+    return selected.map(id => {
+        const row = rows.find(item => item.id === id);
+        return row ? label(row, rows) : 'Nicht verfügbar';
+    }).join(' + ') || 'Bitte wählen';
 }
 
 function renderState(next) {
     if (next.playback_push && !state?.playback_push) lastPlaybackPush = Date.now();
     state = next;
     el('sourceSummary').textContent = 'Quelle · ' + selectionLabel(state.sources, state.source_ids);
-    el('targetSummary').textContent = 'Ausgabe · ' + selectionLabel(state.targets, state.target_ids);
+    el('targetSummary').textContent = 'Ausgabe · ' + selectionLabel(state.targets, state.target_ids, targetLabel);
     if (!el('sourcePanel').open) choices(el('sources'), state.sources, state.source_ids);
     if (!el('targetPanel').open) renderTargets();
     renderOutputs(state.outputs);

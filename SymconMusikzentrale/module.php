@@ -167,7 +167,7 @@ class SymconMusikzentrale extends IPSModule
                         foreach ($group as $uid => $location) {
                             $id = MusicPlayers::id('sonos', $uid);
                             $memberHost = (string) parse_url($location, PHP_URL_HOST);
-                            if ((isset($players[$id]) && parse_url($players[$id]['url'], PHP_URL_HOST) === $memberHost) ||
+                            if ((!empty($players[$id]['model']) && parse_url($players[$id]['url'], PHP_URL_HOST) === $memberHost) ||
                                 !MusicNetwork::isLocalIp($memberHost) ||
                                 microtime(true) >= $deadline) continue;
                             $member = $api->describe('http://' . $memberHost, $location);
@@ -205,7 +205,14 @@ class SymconMusikzentrale extends IPSModule
                     foreach ($api->discoverLms($server) as $target) $this->RememberPlayer($players, $target);
                 } catch (RuntimeException) {}
             }
+            $nativeModels = [];
+            foreach ($players as $target) {
+                if (!in_array($target['provider'], ['sonos', 'bose'], true)) continue;
+                $host = parse_url($target['url'], PHP_URL_HOST);
+                $nativeModels[$host] = ($target['model'] ?? '') ?: ($target['provider'] === 'sonos' ? 'Sonos' : 'Bose');
+            }
             foreach ($airPlay as $receiver) {
+                $receiver['model'] = $nativeModels[$receiver['url']] ?? $receiver['model'];
                 $this->RememberPlayer($players, ['id' => MusicPlayers::id('airplay', $receiver['uid']),
                     'provider' => 'airplay'] + $receiver);
             }
@@ -233,6 +240,7 @@ class SymconMusikzentrale extends IPSModule
     {
         $old = $players[$target['id']] ?? [];
         if ($target['name'] === '') $target['name'] = $old['name'] ?? $target['uid'];
+        if (trim($target['model'] ?? '') === '') $target['model'] = $old['model'] ?? '';
         if (isset($old['custom_name'])) {
             $target['name'] = $old['custom_name'];
             $target['custom_name'] = $old['custom_name'];
@@ -376,6 +384,7 @@ class SymconMusikzentrale extends IPSModule
         return array_values(array_map(static fn (array $player): array => [
             'Ident' => $player['id'], 'Enabled' => $player['allowed'], 'Name' => $player['name'],
             'Provider' => ['sonos' => 'Sonos', 'bose' => 'Bose', 'lms' => 'LMS', 'airplay' => 'AirPlay'][$player['provider']],
+            'Model' => ($player['model'] ?? '') ?: '—',
             'Address' => in_array($player['provider'], ['lms', 'airplay'], true) ? $player['url'] : parse_url($player['url'], PHP_URL_HOST),
         ], $this->Players()));
     }
@@ -950,6 +959,8 @@ class SymconMusikzentrale extends IPSModule
             'sources' => array_values(array_map(static fn ($s) => array_intersect_key($s, array_fill_keys(['id', 'name', 'provider', 'url'], true)), $sources)),
             'targets' => array_values(array_map(static fn ($t) => [
                 'id' => $t['id'], 'name' => $t['name'], 'provider' => $t['provider'],
+                'model' => $t['model'] ?? '',
+                'address' => $t['provider'] === 'airplay' ? $t['url'] : '',
                 'server_url' => $t['provider'] === 'lms' ? $t['url'] : '',
                 'available' => ($seen[$t['id']]['state'] ?? '') !== 'unavailable',
             ], $permitted)),

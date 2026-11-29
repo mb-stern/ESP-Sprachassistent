@@ -217,35 +217,70 @@ class MusicNetwork
         if (!function_exists('ZC_QueryServiceTypeEx') || !function_exists('ZC_QueryServiceEx')) return [];
         $dns = IPS_GetInstanceListByModuleID('{780B2D48-916C-4D59-AD35-5A429B2355A5}')[0] ?? 0;
         if ($dns === 0) return [];
-        $type = '_raop._tcp';
         $found = [];
-        $services = @ZC_QueryServiceTypeEx($dns, $type, 'local.', 1700) ?: [];
-        $deadline = microtime(true) + 5;
+        foreach (self::bonjourServices($dns, '_raop._tcp', 1700, 5) as [$name, $address, $records]) {
+            $parts = explode('@', $name, 2);
+            $uid = count($parts) === 2 ? $parts[0] : ($records['pk'] ?? '');
+            if (!preg_match('/\A[0-9a-f:]{12,64}\z/i', $uid)) continue;
+            $key = str_replace(':', '', strtolower($uid));
+            $model = self::airPlayModel($records['am'] ?? $records['model'] ?? '');
+            $found[$key] = ['uid' => $uid, 'url' => $address, 'name' => trim($parts[1] ?? $name),
+                'model' => $model !== '' ? $model : ($found[$key]['model'] ?? '')];
+            if (count($found) >= 32) break;
+        }
+        $unidentified = array_filter($found, static fn ($receiver) => $receiver['model'] === '');
+        if ($unidentified !== []) {
+            foreach (self::bonjourServices($dns, '_airplay._tcp', 850, 2) as [, $address, $records]) {
+                $key = str_replace(':', '', strtolower($records['deviceid'] ?? ''));
+                if (!isset($unidentified[$key]) || $found[$key]['url'] !== $address) continue;
+                $found[$key]['model'] = self::airPlayModel($records['model'] ?? '');
+                if ($found[$key]['model'] !== '') unset($unidentified[$key]);
+                if ($unidentified === []) break;
+            }
+        }
+        return array_values($found);
+    }
+
+    private static function bonjourServices(int $dns, string $type, int $browseTimeout, int $resolveSeconds): iterable
+    {
+        $services = @ZC_QueryServiceTypeEx($dns, $type, 'local.', $browseTimeout) ?: [];
+        $deadline = microtime(true) + $resolveSeconds;
         foreach ($services as $service) {
-            if (microtime(true) >= $deadline || count($found) >= 32) break;
+            if (microtime(true) >= $deadline) break;
             $name = $service['Name'] ?? '';
             if (!is_string($name) || $name === '' || strlen($name) > 255) continue;
-            $parts = explode('@', $name, 2);
             $rows = @ZC_QueryServiceEx($dns, $name, $type, 'local.', 550) ?: [];
             foreach ($rows as $row) {
                 if ((int) ($row['Port'] ?? 0) < 1) continue;
-                $uid = $parts[0];
-                $label = $parts[1] ?? $name;
-                if (count($parts) === 1) {
-                    $uid = '';
-                    foreach ($row['TXTRecords'] ?? [] as $record) {
-                        if (is_string($record) && str_starts_with($record, 'pk=')) $uid = substr($record, 3);
+                $records = [];
+                foreach ($row['TXTRecords'] ?? [] as $record) {
+                    if (is_string($record) && str_contains($record, '=')) {
+                        [$key, $value] = explode('=', $record, 2);
+                        $records[strtolower($key)] = $value;
                     }
                 }
-                if (!preg_match('/\A[0-9a-f:]{12,64}\z/i', $uid)) continue;
                 foreach ($row['IPv4'] ?? [] as $address) {
                     if (!is_string($address) || !self::isLocalIp($address)) continue;
-                    $found[strtolower($uid)] = ['uid' => $uid, 'url' => $address, 'name' => trim($label)];
+                    yield [$name, $address, $records];
                     break 2;
                 }
             }
         }
-        return array_values($found);
+    }
+
+    private static function airPlayModel(string $model): string
+    {
+        $model = trim($model);
+        return match ($model) {
+            'AppleTV5,3' => 'Apple TV HD',
+            'AppleTV6,2' => 'Apple TV 4K (1. Gen.)',
+            'AppleTV11,1' => 'Apple TV 4K (2. Gen.)',
+            'AppleTV14,1' => 'Apple TV 4K (3. Gen.)',
+            'AudioAccessory5,1', 'AudioAccessorySingle5,1' => 'HomePod mini',
+            'AudioAccessory1,1', 'AudioAccessory1,2' => 'HomePod',
+            'AudioAccessory6,1' => 'HomePod (2. Gen.)',
+            default => preg_match('/\AAppleTV\d+,\d+\z/', $model) ? 'Apple TV' : $model,
+        };
     }
 
     public static function advertisement(string $packet, string $peer): array
