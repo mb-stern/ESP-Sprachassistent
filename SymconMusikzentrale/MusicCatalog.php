@@ -88,6 +88,7 @@ final class MusicCatalog
             $args = [$command, $offset, $limit + 1, $filter];
             if ($kind === 'track') $args[] = 'tags:atl';
             if ($kind === 'album') $args[] = 'tags:la';
+            if ($kind === 'track' && $parentKind === 'album') $args[] = 'sort:tracknum';
             $result = $this->network->lms($source, '', $args);
             $rows = $result[$command . '_loop'] ?? [];
             $more = isset($result['count']) ? (int) $result['count'] > $offset + $limit : count($rows) > $limit;
@@ -159,11 +160,14 @@ final class MusicCatalog
         $items = [];
         if ($source['provider'] === 'lms') {
             [$name] = self::KINDS['track'];
-            $response = $this->network->lms($source, '', [$name, 0, self::QUEUE, $kind . '_id:' . $id, 'tags:atld']);
+            $args = [$name, 0, self::QUEUE, $kind . '_id:' . $id, 'tags:atldo'];
+            if ($kind === 'album') $args[] = 'sort:tracknum';
+            $response = $this->network->lms($source, '', $args);
             foreach ($response['titles_loop'] ?? [] as $track) {
                 $trackId = self::catalogId((string) $track['id']);
                 $items[] = $this->result($source, 'track', $track) + [
                     'url' => $source['url'] . '/music/' . $trackId . '/download',
+                    'format' => (string) ($track['type'] ?? ''),
                     'cover_url' => $source['url'] . '/music/' . $trackId . '/cover.jpg',
                     'duration' => (float) ($track['duration'] ?? 0),
                 ];
@@ -173,11 +177,14 @@ final class MusicCatalog
             $reply = $this->plex($source, '/library/metadata/' . $id . $suffix .
                 '?X-Plex-Container-Start=0&X-Plex-Container-Size=' . self::QUEUE);
             foreach ($reply['Metadata'] ?? [] as $track) {
-                $url = MusicNetwork::localResource($source['url'], (string) ($track['Media'][0]['Part'][0]['key'] ?? ''));
+                $media = $track['Media'][0] ?? [];
+                $part = $media['Part'][0] ?? [];
+                $url = MusicNetwork::localResource($source['url'], (string) ($part['key'] ?? ''));
                 if (($track['type'] ?? '') !== 'track' || $url === '') continue;
                 if (($source['token'] ?? '') !== '') $url .= (str_contains($url, '?') ? '&' : '?') . 'X-Plex-Token=' . rawurlencode($source['token']);
                 $items[] = $this->result($source, 'track', $track) + [
-                    'url' => $url, 'cover_url' => MusicNetwork::localResource($source['url'], (string) ($track['thumb'] ?? $track['parentThumb'] ?? '')),
+                    'url' => $url, 'format' => (string) ($part['container'] ?? $media['container'] ?? ''),
+                    'cover_url' => MusicNetwork::localResource($source['url'], (string) ($track['thumb'] ?? $track['parentThumb'] ?? '')),
                     'duration' => (float) ($track['duration'] ?? 0) / 1000,
                 ];
             }

@@ -286,8 +286,24 @@ final class MusicPlayers
         foreach (['title' => 'dc:title', 'artist' => 'dc:creator', 'album' => 'upnp:album', 'cover_url' => 'upnp:albumArtURI'] as $key => $tag) {
             if (($item[$key] ?? '') !== '') $text .= '<' . $tag . '>' . MusicNetwork::escape($item[$key]) . '</' . $tag . '>';
         }
-        return $header . '<item id="0" parentID="0" restricted="1">' . $text . '<upnp:class>object.item.audioItem.' .
-            ($item['kind'] === 'station' ? 'audioBroadcast' : 'musicTrack') . '</upnp:class></item></DIDL-Lite>';
+        $radio = $item['kind'] === 'station';
+        $text .= '<upnp:class>object.item.audioItem.' . ($radio ? 'audioBroadcast' : 'musicTrack') . '</upnp:class>';
+        if (!$radio) {
+            $format = ($item['format'] ?? '') ?: pathinfo((string) parse_url($item['url'], PHP_URL_PATH), PATHINFO_EXTENSION);
+            $mime = match (strtolower($format)) {
+                'mp3' => 'audio/mpeg',
+                'aac', 'adts' => 'audio/aac',
+                'm4a', 'mp4', 'alac' => 'audio/mp4',
+                'flc', 'flac' => 'audio/flac',
+                'ogg', 'oga', 'ops', 'opus' => 'audio/ogg',
+                'wav', 'wave', 'pcm' => 'audio/wav',
+                'aif', 'aiff' => 'audio/aiff',
+                'wma', 'asf' => 'audio/x-ms-wma',
+                default => '*',
+            };
+            $text .= '<res protocolInfo="http-get:*:' . $mime . ':*">' . MusicNetwork::escape($item['url']) . '</res>';
+        }
+        return $header . '<item id="0" parentID="0" restricted="1">' . $text . '</item></DIDL-Lite>';
     }
 
     public function play(array $target, array $lms, array $source, array $items): void
