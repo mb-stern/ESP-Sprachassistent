@@ -187,6 +187,7 @@ let coverLoading = false, cardBusy = 0, sliderEditingUntil = 0, outputSignature 
 let playbackRevision = 0, playbackRefreshPending = false, preferredCover = '';
 let playbackPollPending = false, retryPlaybackPollAt = 0;
 let statePollPending = false;
+let lastPlaybackPush = 0, retryConnectionAt = 0;
 const musicPointers = new Set();
 let touchDeadline = 0, touchRelease = 0, pointerReleaseDelay = 0, waitingState = null;
 let playbackDetail = null;
@@ -258,6 +259,12 @@ function handleMessage(message) {
         }
         return;
     }
+    if (message?.event === 'music_playback_changed' && state?.playback_push && Array.isArray(message.outputs)) {
+        lastPlaybackPush = Date.now();
+        retryConnectionAt = 0;
+        if (!busy && !cardBusy && !playbackRefreshPending) applyPlaybackReply(message.outputs, playbackRevision);
+        return;
+    }
     const reply = message && pending.get(message.request_id);
     if (!reply) return;
     const {resolve, reject, timer} = reply;
@@ -270,17 +277,27 @@ function handleMessage(message) {
 function send(action, fields = {}) {
     return new Promise((resolve, reject) => {
         const id = session + '-' + (++sequence);
-        const timer = setTimeout(() => {
+        const fail = error => {
+            clearTimeout(timer);
+            if (!pending.has(id)) return;
             pending.delete(id);
-            reject(new Error('Keine Antwort vom Modul. Bitte Status prüfen.'));
+            if (/InstanceInterface is not available/i.test(String(error?.message || error))) {
+                retryConnectionAt = Date.now() + 8000;
+                reject(new Error('Die Musikzentrale wird neu geladen. Bitte kurz warten.'));
+                return;
+            }
+            reject(error);
+        };
+        const timer = setTimeout(() => {
+            if (action === 'state' || action === 'playback') retryConnectionAt = Date.now() + 8000;
+            fail(new Error('Keine Antwort vom Modul. Bitte Status prüfen.'));
         }, 26000);
         pending.set(id, {resolve, reject, timer});
         try {
-            requestAction('Music', JSON.stringify({action, request_id: id, ...fields}));
+            const dispatched = requestAction('Music', JSON.stringify({action, request_id: id, ...fields}));
+            if (typeof dispatched?.catch === 'function') dispatched.catch(fail);
         } catch (error) {
-            clearTimeout(timer);
-            pending.delete(id);
-            reject(error);
+            fail(error);
         }
     });
 }
@@ -364,6 +381,7 @@ function selectionLabel(rows, selected) {
 }
 
 function renderState(next) {
+    if (next.playback_push && !state?.playback_push) lastPlaybackPush = Date.now();
     state = next;
     el('sourceSummary').textContent = 'Quelle · ' + selectionLabel(state.sources, state.source_ids);
     el('targetSummary').textContent = 'Ausgabe · ' + selectionLabel(state.targets, state.target_ids);
@@ -469,7 +487,7 @@ async function editPlaybackGroup(control, action, fields, revert = () => {}) {
         control.disabled = false;
         cardBusy--;
         outputSignature = '';
-        if (!applyPlaybackReply(outputs, revision) && revision === playbackRevision) void pollCurrentPlayback();
+        if (!applyPlaybackReply(outputs, revision) && revision === playbackRevision) void pollCurrentPlayback(true);
     }
 }
 
@@ -758,7 +776,7 @@ function appendRoomControls(card, item, {showVolume = true, showTransport = true
                 cardBusy--;
                 sliderEditingUntil = 0;
                 outputSignature = '';
-                if (!applyPlaybackReply(outputs, revision) && revision === playbackRevision) void pollCurrentPlayback();
+                if (!applyPlaybackReply(outputs, revision) && revision === playbackRevision) void pollCurrentPlayback(true);
             }
         });
         row.append('Lautstärke', value, slider);
@@ -806,7 +824,7 @@ function appendRoomControls(card, item, {showVolume = true, showTransport = true
                         void refreshPlayback({...item, target_id:target}, revision, skip && !!item.album);
                     }
                 } else {
-                    void pollCurrentPlayback();
+                    void pollCurrentPlayback(true);
                 }
             }
         });
@@ -842,9 +860,11 @@ function applyConnectionState(next, background, configurationChanged = false) {
 
 async function connect(background = false) {
     const revision = playbackRevision;
+    const beforePush = lastPlaybackPush;
     try {
         const next = await send('state');
         if (revision !== playbackRevision || (background && busy)) return;
+        if (state && lastPlaybackPush !== beforePush) next.outputs = state.outputs;
         if (background && touchInProgress()) {
             waitingState = {next, revision};
             return;
@@ -1078,8 +1098,13 @@ document.addEventListener('keydown', event => {
 const start = () => run(() => connect());
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
 else start();
+function playbackPushed() {
+    return state?.playback_push && Date.now() - lastPlaybackPush < 20000;
+}
+
 async function pollPlayback() {
-    if (document.hidden || busy || cardBusy || statePollPending || playbackRefreshPending || playbackPollPending || touchInProgress()) return;
+    if (playbackPushed() || Date.now() < retryConnectionAt || document.hidden || busy || cardBusy ||
+        statePollPending || playbackRefreshPending || playbackPollPending || touchInProgress()) return;
     statePollPending = true;
     try {
         await connect(true);
@@ -1090,9 +1115,9 @@ async function pollPlayback() {
     }
 }
 
-async function pollCurrentPlayback() {
-    if (!state || document.hidden || busy || cardBusy || playbackRefreshPending ||
-        playbackPollPending || statePollPending || Date.now() < retryPlaybackPollAt) return;
+async function pollCurrentPlayback(afterCommand = false) {
+    if (!state || (!afterCommand && playbackPushed()) || document.hidden || busy || cardBusy || playbackRefreshPending ||
+        playbackPollPending || statePollPending || Date.now() < Math.max(retryConnectionAt, retryPlaybackPollAt)) return;
 
     const current = state;
     const revision = playbackRevision;

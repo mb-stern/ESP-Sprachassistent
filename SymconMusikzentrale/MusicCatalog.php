@@ -87,7 +87,7 @@ final class MusicCatalog
             $filter = $parent === '' ? 'search:' . $query : $parentKind . '_id:' . self::catalogId($parent);
             $args = [$command, $offset, $limit + 1, $filter];
             if ($kind === 'track') $args[] = 'tags:atl';
-            if ($kind === 'album') $args[] = 'tags:a';
+            if ($kind === 'album') $args[] = 'tags:la';
             $result = $this->network->lms($source, '', $args);
             $rows = $result[$command . '_loop'] ?? [];
             $more = isset($result['count']) ? (int) $result['count'] > $offset + $limit : count($rows) > $limit;
@@ -98,12 +98,17 @@ final class MusicCatalog
 
     private function result(array $source, string $kind, array $row): array
     {
+        $title = (string) ($row['title'] ?? $row[match ($kind) {
+            'artist' => 'artist', 'album' => 'album', 'station' => 'name', default => 'title'
+        }] ?? '');
+        if ($kind === 'album' && $source['provider'] === 'lms') {
+            $album = trim((string) ($row['album'] ?? ''));
+            $title = $album !== '' ? $album : ($title !== '' ? $title : 'Album ohne Titel');
+        }
         return [
             'id' => (string) ($row['stationuuid'] ?? $row['ratingKey'] ?? $row['id']),
             'kind' => $kind,
-            'title' => (string) ($row['title'] ?? $row[match ($kind) {
-                'artist' => 'artist', 'album' => 'album', 'station' => 'name', default => 'title'
-            }] ?? ''),
+            'title' => $title,
             'artist' => (string) ($row['grandparentTitle'] ?? ($kind === 'album' ? ($row['parentTitle'] ?? null) : null) ?? $row['artist'] ?? ''),
             'album' => (string) ($row['parentTitle'] ?? $row['album'] ?? ''),
             'source_id' => $source['id'], 'source_name' => $source['name'],

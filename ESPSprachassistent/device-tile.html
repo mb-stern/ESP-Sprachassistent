@@ -6,6 +6,7 @@
     <title>Sprachassistent</title>
     <style>
         * { box-sizing: border-box; }
+        [hidden] { display: none !important; }
         :root {
             color-scheme: light dark;
             --tile-surface: var(--card-color, Canvas);
@@ -69,6 +70,13 @@
     </header>
     <details>
         <summary>Gerätekonfiguration</summary>
+        <form id="settings-copy" hidden>
+            <label class="field">Einstellungen von ESP übernehmen <select id="settings-source" required>
+                <option value="">Bitte wählen</option>
+            </select></label>
+            <button id="settings-copy-submit" type="submit">Einstellungen übernehmen</button>
+            <p id="settings-copy-feedback" class="feedback" role="status"></p>
+        </form>
         <p id="settings-empty">Warte auf den Abgleich mit dem ESP.</p>
         <div id="settings"></div>
     </details>
@@ -151,6 +159,7 @@ let lastFirmware = '';
 let settingsSignature = '';
 let historySignature = '';
 let settingsControls = new Map();
+let sourcesSignature = '';
 let deviceState;
 let requestedFirmware = '';
 let updateFeedbackUntil = 0;
@@ -184,7 +193,7 @@ async function request(action, data, feedback) {
             const timeout = setTimeout(() => {
                 pending.delete(id);
                 reject(new Error('Symcon hat den ESP nicht rechtzeitig erreicht.'));
-            }, action === 'state' ? 12000 : 26000);
+            }, action === 'state' ? 12000 : action === 'copy_settings' ? 75000 : 26000);
             pending.set(id, {resolve, reject, timeout});
             try {
                 requestAction('Device', JSON.stringify({action, request_id: id, ...data}));
@@ -224,7 +233,7 @@ function renderSettings(fields) {
     const rows = Object.entries(fields);
     el('settings-empty').hidden = rows.length > 0;
     el('settings-empty').textContent = 'Der ESP liefert keine Geräteeinstellungen.';
-    const signature = JSON.stringify(rows.map(([key, {value, ...field}]) => [key, field]));
+    const signature = JSON.stringify(rows.map(([key, {value, visible, ...field}]) => [key, field]));
     if (signature !== settingsSignature && !el('settings').contains(document.activeElement)) {
         settingsSignature = signature;
         settingsControls = new Map(rows.map(([key, field]) => [key, makeSetting(key, field)]));
@@ -233,6 +242,7 @@ function renderSettings(fields) {
     for (const [key, field] of rows) {
         const control = settingsControls.get(key);
         if (!control) continue;
+        control.row.hidden = field.visible === false;
         control.saved = field.value;
         if (!control.saving && control.input !== document.activeElement) showSetting(control);
     }
@@ -305,6 +315,18 @@ function renderManagement(state) {
         requestedFirmware = '';
     }
     const busy = managing || state.active || !!update?.busy || requestedFirmware !== '';
+    const sources = admin ? (state.settings_sources || []) : [];
+    const source = el('settings-source');
+    const signature = JSON.stringify(sources);
+    if (signature !== sourcesSignature) {
+        sourcesSignature = signature;
+        const selected = source.value;
+        source.replaceChildren(new Option('Bitte wählen', ''), ...sources.map(item => new Option(item.caption, String(item.value))));
+        if (sources.some(item => String(item.value) === selected)) source.value = selected;
+    }
+    el('settings-copy').hidden = sources.length === 0;
+    source.disabled = busy;
+    el('settings-copy-submit').disabled = busy || !source.value;
     el('access-panel').hidden = !access;
     if (access) {
         el('openai-status').textContent = access.status.OpenAIStatus;
@@ -363,6 +385,15 @@ async function manage(action, data, feedback) {
         renderManagement(deviceState);
     }
 }
+
+el('settings-source').addEventListener('change', event => {
+    el('settings-copy-submit').disabled = !event.target.value;
+});
+el('settings-copy').addEventListener('submit', event => {
+    event.preventDefault();
+    const source = Number(el('settings-source').value);
+    if (Number.isInteger(source) && source > 0) void manage('copy_settings', {source}, 'settings-copy-feedback');
+});
 
 el('access-form').addEventListener('submit', async event => {
     event.preventDefault();

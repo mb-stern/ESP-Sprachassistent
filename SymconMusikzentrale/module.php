@@ -501,21 +501,23 @@ class SymconMusikzentrale extends IPSModule
 
     public function UpdatePlayback(): void
     {
-        if (!$this->Primary()) return;
+        if (IPS_GetKernelRunlevel() !== KR_READY || !$this->Primary()) return;
         $targets = array_filter($this->Attribute('Players'), static fn ($row) => $row['allowed']);
-        if ($targets === []) return;
-        $ids = array_keys($targets);
-        $priority = array_values(array_intersect($this->BufferArray('PlaybackRefresh'), $ids));
-        if ($priority) {
-            $id = array_shift($priority);
-            $this->StoreBuffer('PlaybackRefresh', $priority);
-        } else {
-            $step = (int) $this->GetBuffer('StatusStep') % count($ids);
-            $this->SetBuffer('StatusStep', (string) ($step + 1));
-            $id = $ids[$step];
+        if ($targets !== []) {
+            $ids = array_keys($targets);
+            $priority = array_values(array_intersect($this->BufferArray('PlaybackRefresh'), $ids));
+            if ($priority) {
+                $id = array_shift($priority);
+                $this->StoreBuffer('PlaybackRefresh', $priority);
+            } else {
+                $step = (int) $this->GetBuffer('StatusStep') % count($ids);
+                $this->SetBuffer('StatusStep', (string) ($step + 1));
+                $id = $ids[$step];
+            }
+            $this->ReadPlayer($targets[$id], $targets);
+            $this->AdvanceBose($id);
         }
-        $this->ReadPlayer($targets[$id], $targets);
-        $this->AdvanceBose($id);
+        $this->PublishPlayback($targets);
     }
 
     private function QueuePlaybackRefresh(string $id): void
@@ -792,6 +794,7 @@ class SymconMusikzentrale extends IPSModule
         $seen = $this->Snapshot();
         return [
             'enabled' => true, 'voice_active' => false,
+            'playback_push' => true,
             'source_ids' => $sourceIds ?: (isset($selection['sources']) ? ['radio'] : array_slice(array_keys($sources), 0, 4)),
             'target_ids' => $targetIds ?: array_slice(array_keys($permitted), 0, 1),
             'sources' => array_values(array_map(static fn ($s) => array_intersect_key($s, array_fill_keys(['id', 'name', 'provider', 'url'], true)), $sources)),
@@ -802,6 +805,18 @@ class SymconMusikzentrale extends IPSModule
             ], $permitted)),
             'outputs' => $this->Outputs($targets),
         ];
+    }
+
+    private function PublishPlayback(array $targets): void
+    {
+        $value = json_encode(['event' => 'music_playback_changed', 'outputs' => $this->Outputs($targets)],
+            JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        $hash = hash('sha256', $value);
+        $now = time();
+        if ($hash === $this->GetBuffer('PlaybackPushHash') && $now - (int) $this->GetBuffer('PlaybackPushAt') < 12) return;
+        $this->UpdateVisualizationValue($value);
+        $this->SetBuffer('PlaybackPushHash', $hash);
+        $this->SetBuffer('PlaybackPushAt', (string) $now);
     }
 
     private function PublishMusicConfiguration(): void
@@ -815,6 +830,7 @@ class SymconMusikzentrale extends IPSModule
 
     public function SyncSpeechTargets(): void
     {
+        if (IPS_GetKernelRunlevel() !== KR_READY) return;
         if (!$this->Primary()) {
             $this->SetTimerInterval('SpeechTargetsSync', 0);
             return;
@@ -845,7 +861,7 @@ class SymconMusikzentrale extends IPSModule
         foreach (IPS_GetInstanceListByModuleID(self::SPEAKER) as $speaker) {
             $status = @IPS_GetInstance($speaker)['InstanceStatus'] ?? IS_NOTCREATED;
             if (in_array($status, [IS_CREATING, IS_DELETING, IS_NOTCREATED], true)) continue;
-            ESPVOICE_ReceiveSpeechTargets($speaker, $revision, $json);
+            @ESPVOICE_ReceiveSpeechTargets($speaker, $revision, $json);
         }
     }
 

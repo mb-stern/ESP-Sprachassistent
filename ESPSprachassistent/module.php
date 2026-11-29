@@ -9,6 +9,11 @@ class ESPSprachassistent extends IPSModule
     private const MODULE = '{AC4EC68E-0577-4D25-B53E-C43E9857FC74}';
     private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
     private const MUSIC_CENTRE = '{B9C3C7D5-C578-445A-A123-D2774902CDD0}';
+    private const PORTABLE_SETTINGS = [
+        'location', 'timezone', 'voice', 'web_search', 'auto_memory', 'idle_seconds',
+        'gain', 'automatic_gain',
+        'enabled', 'coordinate', 'sensitivity', 'wake_tone', 'noise_guard_mode',
+    ];
 
     public function Create()
     {
@@ -466,8 +471,6 @@ class ESPSprachassistent extends IPSModule
         $add('auto_memory', 'Automatische Erinnerungen', $status['assistant']['auto_memory'] ?? null);
         $add('idle_seconds', 'Gesprächsnachlauf', $status['idle_seconds'] ?? null, $number(60, 's'));
         $add('volume', 'ESP-Lautstärke', $status['volume'] ?? null, $number(100, '%'));
-        $add('speech_volume', 'Sprachlautstärke am ESP', $status['speech_volume'] ?? null, $number(100, '%'));
-        $add('sonos_speech_volume', 'Sprachlautstärke externer Player', $status['sonos_speech_volume'] ?? null, $number(100, '%'));
         $add('gain', 'Mikrofonverstärkung', $status['gain'] ?? null, $choices(
             array_combine([0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 36],
                 ['0 dB', '3 dB', '6 dB', '9 dB', '12 dB', '15 dB', '18 dB', '21 dB', '24 dB', '27 dB', '30 dB', '36 dB'])
@@ -496,6 +499,10 @@ class ESPSprachassistent extends IPSModule
             }
         }
         $add('voice_output', 'Sprachantwort ausgeben auf', $voiceTargets !== null ? $voiceOutput : null, $choices($targets));
+        $add('speech_volume', 'Sprachlautstärke', $status['speech_volume'] ?? null,
+            $number(100, '%') + ['visible' => $voiceOutput === 'esp' || !isset($status['sonos_speech_volume'])]);
+        $add('sonos_speech_volume', 'Sprachlautstärke', $status['sonos_speech_volume'] ?? null,
+            $number(100, '%') + ['visible' => $voiceOutput !== 'esp']);
         return $settings;
     }
 
@@ -530,6 +537,13 @@ class ESPSprachassistent extends IPSModule
             $form['actions'][2]['caption'] = $this->DeviceSummary($status);
             if ($paired) {
                 $fields = [];
+                $sources = $this->SettingsSources();
+                if ($sources !== []) {
+                    $fields[] = ['type' => 'Select', 'name' => 'SettingsSource', 'caption' => 'Einstellungen von ESP übernehmen',
+                        'options' => [['caption' => 'Bitte wählen', 'value' => 0], ...$sources], 'value' => 0];
+                    $fields[] = ['type' => 'Button', 'caption' => 'Einstellungen übernehmen',
+                        'onClick' => 'ESPVOICE_CopyDeviceSettings($id, (int) $SettingsSource);'];
+                }
                 $formValues = [];
                 $autoSave = version_compare(IPS_GetKernelVersion(), '8.1', '>=');
                 foreach ($this->DeviceSettings($status) as $key => $field) {
@@ -994,6 +1008,81 @@ class ESPSprachassistent extends IPSModule
         if ($openai !== '') $this->Api('/api/key', ['key' => $openai], 5);
     }
 
+    private function SettingsSources(): array
+    {
+        if (!function_exists('ESPVOICE_HasConfirmedPairing')) return [];
+        $sources = [];
+        foreach (IPS_GetInstanceListByModuleID(self::MODULE) as $id) {
+            if ($id === $this->InstanceID ||
+                in_array(@IPS_GetInstance($id)['InstanceStatus'] ?? IS_NOTCREATED, [IS_CREATING, IS_DELETING, IS_NOTCREATED], true) ||
+                !ESPVOICE_HasConfirmedPairing($id)) {
+                continue;
+            }
+            $sources[] = ['caption' => IPS_GetName($id), 'value' => $id];
+        }
+        usort($sources, static fn (array $a, array $b): int => strnatcasecmp($a['caption'], $b['caption']));
+        return $sources;
+    }
+
+    public function ReadPortableSettings(): string
+    {
+        try {
+            $fields = array_intersect_key($this->DeviceSettings($this->PairedStatus()), array_fill_keys(self::PORTABLE_SETTINGS, true));
+            return json_encode(array_map(static fn (array $field) => $field['value'], $fields),
+                JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        } catch (RuntimeException) {
+            return 'null';
+        }
+    }
+
+    public function CopyDeviceSettings(int $source): void
+    {
+        try {
+            [, $message] = $this->ApplySettingsFrom($source, $this->PairedStatus());
+        } catch (RuntimeException $error) {
+            $message = $error->getMessage();
+        }
+        $this->UpdateFormField('DeviceSettingsStatus', 'caption', $message);
+    }
+
+    private function ApplySettingsFrom(int $source, array $status): array
+    {
+        $sources = array_column($this->SettingsSources(), 'caption', 'value');
+        if (!isset($sources[$source])) throw new RuntimeException('Bitte einen anderen gekoppelten ESP wählen.');
+        if (($status['active'] ?? false) || ($status['update']['busy'] ?? false)) {
+            throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
+        }
+        $profile = function_exists('ESPVOICE_ReadPortableSettings')
+            ? json_decode((string) ESPVOICE_ReadPortableSettings($source), true, 6) : null;
+        if (!is_array($profile)) {
+            throw new RuntimeException('Die Einstellungen von «' . $sources[$source] . '» konnten nicht gelesen werden.');
+        }
+        $fields = array_intersect_key($this->DeviceSettings($status), array_fill_keys(self::PORTABLE_SETTINGS, true));
+        $changes = array_intersect_key($profile, $fields);
+        if ($changes === []) throw new RuntimeException('Die beiden ESPs haben keine übertragbaren Einstellungen gemeinsam.');
+        $pending = $this->ValidateChanges($changes, $fields);
+        if ($pending === []) {
+            return [$status, 'Die übertragbaren Einstellungen stimmen bereits überein.'];
+        }
+
+        try {
+            $this->ApplyDeviceSettings($pending, $status);
+            $status = $this->PairedStatus();
+        } catch (RuntimeException $error) {
+            $this->ReloadForm();
+            throw new RuntimeException('Übernahme konnte nicht vollständig bestätigt werden. ' . $error->getMessage(), 0, $error);
+        }
+        $actual = array_intersect_key($this->DeviceSettings($status), $pending);
+        $actualValues = array_map(static fn (array $field) => $field['value'], $actual);
+        foreach ($actual as $field) {
+            $this->UpdateFormField($field['name'], 'value', $field['value']);
+        }
+        if (array_replace($pending, $actualValues) !== $pending || count($actualValues) !== count($pending)) {
+            throw new RuntimeException('Der ESP hat nicht alle Werte bestätigt. Die tatsächlich gespeicherten Einstellungen werden angezeigt.');
+        }
+        return [$status, 'Einstellungen von «' . $sources[$source] . '» übernommen.'];
+    }
+
     public function SaveDeviceSettings(string $json): void
     {
         $fields = [];
@@ -1078,6 +1167,12 @@ class ESPSprachassistent extends IPSModule
         if (isset($changes['voice_output'])) {
             $path = isset($status['voice_targets']) ? '/api/voice-targets' : '/api/music/targets';
             $this->Api($path, ['action' => 'voice_output', 'target_id' => $changes['voice_output'], 'enabled' => true], 5);
+            if (isset($status['sonos_speech_volume'])) {
+                $this->UpdateFormField('DeviceSetting_sonos_speech_volume', 'visible', $changes['voice_output'] !== 'esp');
+                if (isset($status['speech_volume'])) {
+                    $this->UpdateFormField('DeviceSetting_speech_volume', 'visible', $changes['voice_output'] === 'esp');
+                }
+            }
         }
         foreach ($changes as $key => $value) {
             if (!str_starts_with($key, 'mute_')) continue;
@@ -1164,6 +1259,11 @@ class ESPSprachassistent extends IPSModule
                 }
                 $this->UpdateFormField('DeviceSettingsStatus', 'caption', 'Einstellung am ESP gespeichert.');
             }
+        } elseif ($action === 'copy_settings') {
+            if (!$admin) throw new RuntimeException('Geräteübergreifende Einstellungen können nur als Symcon-Administrator übernommen werden.');
+            $source = $request['source'] ?? null;
+            if (!is_int($source)) throw new RuntimeException('Bitte einen anderen gekoppelten ESP wählen.');
+            [$status, $message] = $this->ApplySettingsFrom($source, $status);
         } elseif ($action === 'access') {
             $openai = self::TileInput($request, 'openai', 512, '');
             $endpoint = self::TileInput($request, 'endpoint', 512, '');
@@ -1218,6 +1318,7 @@ class ESPSprachassistent extends IPSModule
             'firmware' => $this->GetBuffer('LastFirmwareVersion'),
             'active' => (bool) ($status['active'] ?? false),
             'settings' => $this->DeviceSettings($status),
+            'settings_sources' => $admin ? $this->SettingsSources() : [],
             'admin' => $admin,
             'message' => $message,
             'update' => isset($status['update']) ? $this->DeviceTileFirmware($status) : null,
