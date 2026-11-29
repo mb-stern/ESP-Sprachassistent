@@ -247,6 +247,14 @@ final class MusicPlayers
         }
     }
 
+    public function handOverSonosGroup(array $coordinator, array $successor): void
+    {
+        $this->av($coordinator, 'DelegateGroupCoordinationTo', [
+            'NewCoordinator' => $successor['uid'],
+            'RejoinGroup' => 0,
+        ]);
+    }
+
     private static function didl(array $item): string
     {
         $header = '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">';

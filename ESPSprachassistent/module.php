@@ -131,13 +131,20 @@ class ESPSprachassistent extends IPSModule
                 $this->UpdateVisualizationValue(json_encode(['event' => 'music_configuration_changed'], JSON_THROW_ON_ERROR));
             }
         }
-        if ($this->HasConfirmedPairing() && (int) $this->GetBuffer('DeviceSummaryNext') <= time() &&
+        $checkingAccess = (int) $this->GetBuffer('AccessCheckDeadline') > time();
+        if ($this->HasConfirmedPairing() && ($checkingAccess || (int) $this->GetBuffer('DeviceSummaryNext') <= time()) &&
             $this->GetBuffer('PairingDeadline') === '' && $this->GetBuffer('FirmwareWatch') === '') {
             $this->SetBuffer('DeviceSummaryNext', (string) (time() + 15));
             try {
-                $this->UpdateDeviceSummary($this->DeviceStatus());
+                $status = $this->DeviceStatus();
+                $this->UpdateDeviceSummary($status);
+                $this->UpdateAccessStatus($this->LinkConfirmed($status) ? $status : []);
+                if (!($status['openai_diagnostics']['running'] ?? false) && !($status['mcp_diagnostics']['running'] ?? false)) {
+                    $this->SetBuffer('AccessCheckDeadline', '');
+                }
             } catch (RuntimeException) {
                 $this->UpdateDeviceSummary([]);
+                $this->UpdateAccessStatus([]);
             }
         }
     }
@@ -554,13 +561,15 @@ class ESPSprachassistent extends IPSModule
                 $fields[] = ['type' => 'Label', 'name' => 'DeviceSettingsStatus', 'caption' => ''];
                 $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'ESP-Geräteeinstellungen', 'items' => $fields];
                 $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'OpenAI und MCP', 'items' => [
+                    ...$this->AccessStatusFields($status),
                     ['type' => 'PasswordTextBox', 'name' => 'OpenAIInput', 'caption' => 'Neuer OpenAI-Schlüssel'],
                     ['type' => 'ValidationTextBox', 'name' => 'MCPAddressInput', 'caption' => 'MCP-Adresse',
                         'value' => (string) ($status['symcon']['endpoint'] ?? '')],
                     ['type' => 'PasswordTextBox', 'name' => 'MCPTokenInput', 'caption' => 'Neuer MCP-Token'],
                     ['type' => 'Label', 'caption' => 'Leere Schlüsselfelder behalten die am ESP gespeicherten Werte.'],
-                    ['type' => 'Button', 'caption' => 'Zugangsdaten am ESP speichern',
-                        'onClick' => 'echo ESPVOICE_SaveAccess($id, $OpenAIInput, $MCPAddressInput, $MCPTokenInput);'],
+                    ['type' => 'Button', 'caption' => 'Speichern und Verbindungen prüfen',
+                        'onClick' => 'ESPVOICE_SaveAndCheckAccess($id, $OpenAIInput, $MCPAddressInput, $MCPTokenInput);'],
+                    ['type' => 'Label', 'name' => 'AccessFeedback', 'caption' => ''],
                 ]];
                 if (isset($status['update'])) {
                     $form['actions'][] = $this->FirmwareForm($status);
@@ -601,6 +610,58 @@ class ESPSprachassistent extends IPSModule
         }
     }
 
+    private function AccessStatusFields(array $status): array
+    {
+        $openai = $status['openai_diagnostics'] ?? [];
+        $openaiHttp = (int) ($openai['http_status'] ?? 0);
+        $hasKey = $status['key_set'] ?? $status['key_saved'] ?? null;
+        $openaiText = match (true) {
+            $status === [] => 'Kein aktueller Abgleich mit dem ESP',
+            $hasKey === false => 'Kein Schlüssel gespeichert',
+            ($status['active'] ?? false) && ($status['voice_ready'] ?? false) => 'Sprachverbindung aktiv',
+            ($openai['running'] ?? false) === true => 'Prüfung läuft',
+            ($openai['checked'] ?? false) !== true => $hasKey ? 'Schlüssel gespeichert · Noch nicht geprüft' : 'Schlüsselstatus unbekannt',
+            $openaiHttp >= 200 && $openaiHttp < 300 => 'Schlüssel bei der letzten Prüfung bestätigt',
+            $openaiHttp === 401 => 'Schlüssel abgewiesen (HTTP 401)',
+            $openaiHttp === 403 => 'Berechtigung für die Prüfung fehlt (HTTP 403)',
+            $openaiHttp === 429 => 'API-Limit erreicht (HTTP 429)',
+            $openaiHttp > 0 => 'API-Prüfung fehlgeschlagen (HTTP ' . $openaiHttp . ')',
+            default => 'OpenAI war bei der Prüfung nicht erreichbar',
+        };
+
+        $mcp = $status['mcp_diagnostics'] ?? [];
+        $symcon = $status['symcon'] ?? [];
+        $mcpHttp = (int) ($mcp['http_status'] ?? 0);
+        $mcpText = match (true) {
+            $status === [] => 'Kein aktueller Abgleich mit dem ESP',
+            empty($symcon['endpoint']) => 'Keine MCP-Adresse eingerichtet',
+            ($mcp['running'] ?? false) === true => 'Prüfung läuft',
+            ($mcp['ok'] ?? false) && ($symcon['capabilities']['known'] ?? false) => 'Verbunden · Funktionskatalog erfolgreich gelesen',
+            $mcpHttp === 401 => empty($symcon['token_saved']) ? 'Token erforderlich (HTTP 401)' : 'Token abgewiesen (HTTP 401)',
+            $mcpHttp === 403 => 'Zugriff verweigert (HTTP 403)',
+            $mcpHttp === 404 => 'MCP-Pfad nicht gefunden (HTTP 404)',
+            !empty($mcp['transport_error']) || !empty($mcp['errno']) => 'MCP-Server war bei der Prüfung nicht erreichbar',
+            empty($mcp['stage']) || ($mcp['ok'] ?? false) => 'Eingerichtet · Noch nicht geprüft',
+            $mcpHttp > 0 && ($mcpHttp < 200 || $mcpHttp >= 300) => 'Prüfung fehlgeschlagen (HTTP ' . $mcpHttp . ')',
+            default => 'MCP-Prüfung fehlgeschlagen',
+        };
+        return [
+            ['type' => 'Label', 'name' => 'OpenAIStatus', 'caption' => 'OpenAI · ' . $openaiText],
+            ['type' => 'Label', 'name' => 'McpStatus', 'caption' => 'MCP · ' . $mcpText],
+        ];
+    }
+
+    private function UpdateAccessStatus(array $status): void
+    {
+        foreach ($this->AccessStatusFields($status) as $field) {
+            $buffer = $field['name'] . 'Caption';
+            if ($this->GetBuffer($buffer) !== $field['caption']) {
+                $this->SetBuffer($buffer, $field['caption']);
+                $this->UpdateFormField($field['name'], 'caption', $field['caption']);
+            }
+        }
+    }
+
     private static function FirmwareFields(array $status, bool $test): array
     {
         $update = $status['update'];
@@ -634,7 +695,7 @@ class ESPSprachassistent extends IPSModule
             $this->RememberFirmwareOffer($test, $channel);
             if ($test) {
                 $fields = [['type' => 'ValidationTextBox', 'name' => 'TestFirmwareAddress',
-                    'caption' => 'Nextcloud-Freigabelink oder HTTPS-Adresse zu ota-test.json',
+                    'caption' => 'Nextcloud-Freigabelink oder HTTPS-Adresse zu ota-test.json (optional)',
                     'value' => (string) ($channel['url'] ?? ''),
                     'onChange' => 'ESPVOICE_SaveTestFirmwareAddress($id, $TestFirmwareAddress);']];
             } else {
@@ -781,7 +842,7 @@ class ESPSprachassistent extends IPSModule
     private function DiagnosticsForm(array $upload): array
     {
         return ['type' => 'ExpansionPanel', 'caption' => 'Nextcloud-Diagnose', 'items' => [
-            ['type' => 'ValidationTextBox', 'name' => 'DiagnosticsAddress', 'caption' => 'HTTPS-Freigabe des Diagnoseordners',
+            ['type' => 'ValidationTextBox', 'name' => 'DiagnosticsAddress', 'caption' => 'HTTPS-Freigabe des Diagnoseordners (optional)',
                 'value' => (string) ($upload['url'] ?? ''),
                 'onChange' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled);'],
             ['type' => 'CheckBox', 'name' => 'DiagnosticsEnabled', 'caption' => 'Diagnose-Upload aktivieren',
@@ -849,6 +910,47 @@ class ESPSprachassistent extends IPSModule
             return 'Zugangsdaten am ESP gespeichert.';
         } catch (RuntimeException $error) {
             return $error->getMessage();
+        }
+    }
+
+    public function SaveAndCheckAccess(string $openai, string $endpoint, string $token): void
+    {
+        try {
+            $status = $this->PairedStatus();
+            if (($status['active'] ?? false) || ($status['update']['busy'] ?? false)) {
+                throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
+            }
+            $this->WriteAccess($openai, $endpoint, $token, $status);
+            $this->UpdateFormField('OpenAIInput', 'value', '');
+            $this->UpdateFormField('MCPTokenInput', 'value', '');
+            $status = $this->PairedStatus();
+            $checks = [];
+            if (($status['key_set'] ?? $status['key_saved'] ?? false) && isset($status['openai_diagnostics'])) {
+                $checks['OpenAI'] = ['/api/openai-test', 'openai_diagnostics'];
+            }
+            if (!empty($status['symcon']['endpoint'])) {
+                $checks['MCP'] = ['/api/mcp-test', 'mcp_diagnostics'];
+            }
+            $messages = [];
+            $poll = false;
+            foreach ($checks as $name => [$path, $field]) {
+                if (!($status[$field]['running'] ?? false)) {
+                    try {
+                        $this->Api($path, ['check' => true], 5);
+                        $status[$field]['running'] = true;
+                    } catch (RuntimeException) {
+                        $messages[] = $name . '-Prüfung konnte nicht gestartet werden.';
+                        continue;
+                    }
+                }
+                $poll = true;
+            }
+            if ($poll) $this->SetBuffer('AccessCheckDeadline', (string) (time() + 90));
+            $this->UpdateAccessStatus($status);
+            $this->UpdateFormField('AccessFeedback', 'caption', implode(' ', $messages));
+        } catch (RuntimeException $error) {
+            $this->SetBuffer('DeviceSummaryNext', '0');
+            $this->UpdateFormField('AccessFeedback', 'caption', $error->getMessage());
         }
     }
 

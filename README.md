@@ -22,7 +22,7 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.32 aktualisieren.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.33 aktualisieren.
 
 ### Musikzentrale
 
@@ -37,13 +37,13 @@ Die Musikzentrale sucht und steuert direkt vom Symcon-Server aus. Für diese Fun
 
 Nach der WLAN-Einrichtung die ESP-Discovery unter **Discovery-Instanzen** öffnen und die Geräteinstanz anlegen. Symcon startet die Kopplung nach dem Anlegen oder nach dem Übernehmen einer manuell eingetragenen ESP-Adresse. Symcon ermittelt seine lokale Adresse, richtet den Webhook ein und zeigt den Kopplungsstatus in der Instanz. Ist am ESP ein Web-Passwort gesetzt, dieses in der Instanz eintragen und übernehmen.
 
-Unter **OpenAI und MCP** kannst du pro gekoppeltem ESP die MCP-Adresse und neue Zugangsschlüssel eingeben. Symcon überträgt die Werte über die ESP-Webschnittstelle im lokalen Netz. Leere Schlüsselfelder behalten die gespeicherten Werte. Einen vorhandenen MCP-Token beim Betreiber der Symcon-Installation beziehen und manuell eintragen.
+Unter **OpenAI und MCP** siehst du pro gekoppeltem ESP die Ergebnisse der Verbindungsprüfungen. Mit **Speichern und Verbindungen prüfen** prüfst du auch bereits hinterlegte Zugänge. Leere Schlüsselfelder behalten die am ESP gespeicherten Werte. Der ESP prüft MCP lesend. Die separate OpenAI-Schlüsselprüfung ist ab Firmware 0.50.84 verfügbar und fragt die Modellliste ohne Sprachaufnahme ab.
 
 Unter **Standards für neue ESP-Lautsprecher** kann die Musikzentrale die allgemeinen Einstellungen eines gekoppelten ESP als Vorlage speichern. Gemeinsame Zugangsdaten lassen sich dort separat hinterlegen. Neue ESPs übernehmen die hinterlegten Werte bei der ersten bestätigten Kopplung. Gerätename, Raum, Lautstärke der laufenden Wiedergabe und zugewiesener Sprachausgabe-Player werden individuell konfiguriert.
 
 Gekoppelte ESPs verwenden die Musikzentrale für Musik-Sprachbefehle. Die Musikzentrale gleicht ihre freigegebenen Player mit jedem ESP ab. In der jeweiligen ESP-Instanz kannst du das Ziel für Sprachantworten und die Stummschaltung während des Gesprächs einstellen. Für Sprachantworten auf LMS wird das PCM-Plugin verwendet.
 
-Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstatus. Unter **Firmware-Update** kannst du reguläre Updates und Nextcloud-Testversionen prüfen und installieren. Der reguläre Kanal ist in der Firmware fest auf GitHub eingestellt. Für Testversionen ist ein HTTPS-Freigabelink zum Ordner oder die direkte Adresse zu `ota-test.json` möglich. **Nextcloud-Diagnose** verwaltet die separate Freigabe für Diagnose-Uploads.
+Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstatus. Unter **Firmware-Update** kannst du reguläre Updates und Nextcloud-Testversionen prüfen und installieren. Der reguläre Kanal ist in der Firmware fest auf GitHub eingestellt. Für Testversionen kannst du einen optionalen HTTPS-Freigabelink zum Ordner oder die direkte Adresse zu `ota-test.json` eintragen. Unter **Nextcloud-Diagnose** kannst du eine separate Freigabe für Diagnose-Uploads hinterlegen.
 
 Mit **ESP-Kachel mit Gerätekonfiguration und Weckwortprüfungen anzeigen** erhält der ESP eine eigene Gerätekachel. Direkt unter Firmwarestand und Abgleich steht die **Gerätekonfiguration** zum Aufklappen. Darunter erscheint der Wortlaut der letzten Weckwortprüfungen. Änderungen an den Einstellungen nimmst du in der ESP-Instanz vor.
 

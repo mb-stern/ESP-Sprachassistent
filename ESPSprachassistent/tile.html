@@ -448,21 +448,32 @@ function groupPlaybackItem(members) {
         members.find(isOngoing) || first;
 }
 
-async function editPlaybackGroup(control, action, fields) {
-    if (cardBusy) return;
+async function editPlaybackGroup(control, action, fields, revert = () => {}) {
+    if (cardBusy) {
+        revert();
+        return;
+    }
     const revision = ++playbackRevision;
     cardBusy++;
     control.disabled = true;
+    let outputs;
     try {
-        await send(action, fields);
+        ({outputs} = await send(action, fields));
         notice('');
     } catch (error) {
+        revert();
         notice(error.message);
     } finally {
         control.disabled = false;
         cardBusy--;
         outputSignature = '';
-        if (revision === playbackRevision) pollPlayback();
+        if (revision === playbackRevision && state && Array.isArray(outputs)) {
+            state.outputs = outputs;
+            renderOutputs(outputs);
+            void loadCover();
+        } else if (revision === playbackRevision) {
+            pollPlayback();
+        }
     }
 }
 
@@ -521,9 +532,8 @@ function appendPlaybackGroup(card, item, members, outputs) {
         checkbox.checked = isMember;
         checkbox.disabled = !enabled || (isMember && members.length === 1);
         checkbox.addEventListener('change', () => {
-            checkbox.checked = isMember;
             void editPlaybackGroup(checkbox, isMember ? 'group_leave' : 'group_join',
-                {...fields, member_id: room.target_id});
+                {...fields, member_id: room.target_id}, () => { checkbox.checked = isMember; });
         });
         label.className = 'choice';
         label.append(checkbox, ' ' + room.target_name);

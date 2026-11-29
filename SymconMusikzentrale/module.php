@@ -663,6 +663,27 @@ class SymconMusikzentrale extends IPSModule
         return $row;
     }
 
+    private function RefreshSonosGroupSnapshots(array $targets, array $affected): void
+    {
+        $snapshot = $this->Snapshot();
+        $allowed = array_filter($targets, static fn ($target) => $target['allowed']);
+        foreach ($this->SonosGroups($targets) as $leader => $rooms) {
+            $members = array_map(static fn ($uid) => MusicPlayers::id('sonos', $uid), array_keys($rooms));
+            if (!array_intersect($members, $affected)) continue;
+            $coordinator = MusicPlayers::id('sonos', $leader);
+            $allAllowed = array_diff($members, array_keys($allowed)) === [];
+            foreach ($members as $member) {
+                if (!isset($snapshot[$member]) || !($snapshot[$member]['status_known'] ?? false)) continue;
+                $snapshot[$member] = array_replace($snapshot[$member], [
+                    'group_id' => $coordinator, 'members' => $members, 'group_size' => count($members),
+                    'grouped' => count($members) > 1, 'group_volume_sync' => $allAllowed,
+                    'card_transport' => $allAllowed && $member === $coordinator,
+                ]);
+            }
+        }
+        $this->StoreBuffer('Playback', $snapshot);
+    }
+
     private function ResolvePlayerArt(string $origin, string $art): string
     {
         $local = MusicNetwork::localResource($origin, $art);
@@ -1190,12 +1211,33 @@ class SymconMusikzentrale extends IPSModule
                 if ($action === 'group_join' || $action === 'group_leave') {
                     $member = $this->Player($targets, self::Text($input['member_id'] ?? null));
                     $join = $action === 'group_join';
-                    if ($master['id'] === $member['id'] || $master['provider'] !== $member['provider'] ||
+                    if ($master['provider'] !== $member['provider'] ||
                         ($master['provider'] === 'lms' && $master['url'] !== $member['url']) ||
                         $join === in_array($member['id'], $members, true)) throw new RuntimeException('Ungültige Gruppenänderung.');
-                    $api->grouping($master, $member, $this->Server($master), $join);
+                    $successor = null;
+                    if ($master['id'] === $member['id']) {
+                        $remaining = array_values(array_diff($members, [$master['id']]));
+                        if ($master['provider'] !== 'sonos' || $remaining === []) {
+                            throw new RuntimeException('Dieser Player kann seine Gruppe erst abgeben, wenn ein anderer Player sie führt.');
+                        }
+                        $successor = $targets[$remaining[0]];
+                        $api->handOverSonosGroup($master, $successor);
+                    } else {
+                        $api->grouping($master, $member, $this->Server($master), $join);
+                    }
                     $this->SetBuffer('SonosGroups', '');
-                    $this->ReadPlayer($member, $targets);
+                    $updated = $this->ReadPlayer($member, $targets);
+                    if ($master['provider'] === 'sonos') {
+                        if ($successor !== null && !($this->Snapshot()[$successor['id']]['status_known'] ?? false)) {
+                            $this->ReadPlayer($successor, $targets);
+                        }
+                        $this->RefreshSonosGroupSnapshots($targets, [...$members, $member['id']]);
+                        $observedGroup = $updated['group_id'] ?? '';
+                        if ($observedGroup !== ($join ? $master['id'] : $member['id'])) {
+                            $this->SetBuffer('SonosGroups', '');
+                        }
+                    }
+                    return ['outputs' => $this->Outputs($targets)];
                 } else {
                     $levels = [];
                     foreach ($members as $member) {

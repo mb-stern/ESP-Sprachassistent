@@ -5,30 +5,46 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sprachassistent</title>
     <style>
-        :root { color-scheme: dark; font: 16px system-ui, sans-serif; }
-        body { margin: 0; color: #f4f8fa; background: #14242d; }
+        * { box-sizing: border-box; }
+        :root {
+            color-scheme: light dark;
+            --tile-surface: var(--card-color, Canvas);
+            --tile-text: var(--content-color, CanvasText);
+            --tile-accent: var(--accent-color, Highlight);
+            --tile-border: color-mix(in srgb, var(--tile-text) 30%, transparent);
+            background-color: var(--tile-surface);
+            color: var(--tile-text);
+        }
+        body {
+            font: 1rem system-ui, sans-serif;
+            margin: 0;
+            min-height: 100vh;
+            padding: 2.65rem .65rem .65rem;
+            background-color: var(--tile-surface);
+        }
         main { padding: 1rem; max-width: 52rem; margin: auto; }
-        h1, h2 { margin: 0 0 .65rem; }
-        h1 { font-size: 1.25rem; }
-        h2 { font-size: 1rem; }
+        h2 { margin: 0 0 .65rem; font-size: 1rem; }
         header p { margin: .35rem 0; }
-        section, details { margin-top: 1rem; border: 1px solid #426171; border-radius: .45rem; padding: .8rem; }
+        section, details { margin-top: 1rem; border: 1px solid var(--tile-border); border-radius: .45rem; padding: .8rem; }
         summary { cursor: pointer; font-weight: 600; }
-        button { cursor: pointer; font: inherit; padding: .35rem; max-width: 100%; }
+        button {
+            cursor: pointer; font: inherit; color: inherit; padding: .35rem .5rem; max-width: 100%;
+            border: 1px solid var(--tile-accent); border-radius: .35rem;
+            background: color-mix(in srgb, var(--tile-accent) 15%, var(--tile-surface));
+        }
+        :focus-visible { outline: 2px solid var(--tile-accent); outline-offset: 2px; }
         ul { list-style: none; margin: 0; padding: 0; }
         li, dl div { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .7rem; padding: .45rem 0; }
-        li + li { border-top: 1px solid #426171; }
+        li + li { border-top: 1px solid var(--tile-border); }
         dt { flex: 1; }
-        dd { margin: 0; color: #bacdd5; overflow-wrap: anywhere; }
-        time, #activity { color: #bacdd5; }
+        dd { margin: 0; overflow-wrap: anywhere; }
         .words { flex: 1; min-width: 7rem; overflow-wrap: anywhere; }
-        #notice { color: #ffd59b; }
+        #notice { border-inline-start: .2rem solid var(--tile-accent); padding-inline-start: .5rem; }
     </style>
 </head>
 <body>
 <main>
     <header>
-        <h1>Sprachassistent</h1>
         <p id="summary" role="status">ESP-Status wird geladen …</p>
         <p id="activity"></p>
         <p id="notice" role="status" hidden></p>
