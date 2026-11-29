@@ -87,10 +87,12 @@ class SymconMusikzentrale extends IPSModule
 
     private function AirPlayTarget(array $target, string $action, array $data = []): array
     {
+        if ($action === 'play') $data['sonos'] = str_starts_with(strtolower($target['model'] ?? ''), 'sonos');
         if (in_array($action, ['play', 'start', 'next', 'previous'], true)) {
             $players = $this->Players();
             foreach ($players as $player) {
                 if ($player['provider'] !== 'sonos' || parse_url($player['url'], PHP_URL_HOST) !== $target['url']) continue;
+                if ($action === 'play') $data['sonos'] = true;
                 $volume = (new MusicPlayers($this->Network()))->readVolume($player, []);
                 if ($volume === null) throw new RuntimeException('Die aktuelle Sonos-Lautstärke konnte nicht gelesen werden.');
                 $data['initial_volume'] = $volume;

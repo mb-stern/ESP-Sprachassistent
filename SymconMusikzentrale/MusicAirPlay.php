@@ -8,6 +8,7 @@ use RuntimeException;
 final class MusicAirPlay
 {
     private const SETUP_LOCK = 'SymconMusicAirPlaySetup';
+    private const SENDER_PROTOCOL = 2;
     public const SETUP_SECONDS = 240;
 
     public function __construct(private MusicNetwork $network, private int $instance, private string $python)
@@ -169,7 +170,8 @@ final class MusicAirPlay
         clearstatcache(true, $path);
         $raw = is_file($path) ? @file_get_contents($path, false, null, 0, 300) : false;
         $data = $raw === false ? null : json_decode($raw, true);
-        if (!is_array($data) || !is_int($data['port'] ?? null) || $data['port'] < 1024 || $data['port'] > 65535 ||
+        if (!is_array($data) || ($data['protocol'] ?? null) !== self::SENDER_PROTOCOL ||
+            !is_int($data['port'] ?? null) || $data['port'] < 1024 || $data['port'] > 65535 ||
             !is_string($data['token'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/', $data['token'])) return [];
         return $data;
     }

@@ -1,12 +1,14 @@
 """Local AirPlay sender managed by the Symcon Musikzentrale."""
 import argparse
 import asyncio
+from contextvars import ContextVar
 import hmac
 from io import BytesIO
 import ipaddress
 import json
 from pathlib import Path
 import secrets
+import struct
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -16,10 +18,75 @@ from PIL import Image
 import pyatv
 from pyatv.const import DeviceState, Protocol
 from pyatv.interface import MediaMetadata
+from pyatv.protocols import raop
+from pyatv.protocols.raop import stream_client, timing
+from pyatv.protocols.raop.protocols import TimingServer
+from pyatv.protocols.raop.protocols import airplayv2
+from pyatv.support.http import decode_bplist_from_body
+from pyatv.support.rtsp import RtspSession
 from yarl import URL
 
 
 ARTWORK_LIMIT = 512 * 1024
+SENDER_PROTOCOL = 2
+SONOS_TIMING = ContextVar('sonos_timing', default=None)
+
+
+class SonosTimingServer(TimingServer):
+    def connection_made(self, transport):
+        super().connection_made(transport)
+        sockets = SONOS_TIMING.get()
+        self.probe_active = sockets is not None
+        if self.probe_active:
+            sockets[self.port] = transport
+
+    def datagram_received(self, data, addr):
+        if self.probe_active and len(data) > 1 and data[1] == 0xd3:
+            return  # The reply to the sender's timing request needs no response.
+        super().datagram_received(data, addr)
+
+
+class SonosRtspSession(RtspSession):
+    async def setup(self, headers=None, body=None):
+        sockets = SONOS_TIMING.get()
+        if sockets is not None and isinstance(body, dict) and body.get('streams'):
+            # Sonos can acknowledge raw PCM but render silence. Negotiate ALAC stereo instead.
+            body = {**body, 'streams': [{**stream, 'audioFormat': 0x40000, 'ct': 2} for stream in body['streams']]}
+        response = await super().setup(headers=headers, body=body)
+        if sockets is not None and isinstance(body, dict) and 'timingPort' in body:
+            transport = sockets.get(body['timingPort'])
+            peer_port = decode_bplist_from_body(response).get('timingPort')
+            if transport is not None and isinstance(peer_port, int) and 0 < peer_port <= 65535:
+                # Sonos can leave the second SETUP unanswered until the UDP timing path is active.
+                request = struct.pack('!BBHIQQQ', 0x80, 0xd2, 7, 0, 0, 0, timing.ntp_now())
+                transport.sendto(request, (self.connection.remote_ip, peer_port))
+                await asyncio.sleep(0.4)
+        return response
+
+
+class SonosAirPlayV2(airplayv2.AirPlayV2):
+    async def send_audio_packet(self, transport, rtp_header, audio):
+        if SONOS_TIMING.get() is not None:
+            audio = alac_stereo_frame(audio)
+        return await super().send_audio_packet(transport, rtp_header, audio)
+
+
+def alac_stereo_frame(audio):
+    # pyatv supplies big-endian 16-bit interleaved stereo. Write an ALAC channel
+    # pair with an explicit frame count and the uncompressed samples.
+    channel_pair = (1 << 20) | (1 << 3) | 1  # CPE, frame count present, uncompressed
+    prefix = (channel_pair << 32) | (len(audio) // 4)
+    samples = (prefix << (len(audio) * 8)) | int.from_bytes(audio, 'big')
+    end_tag = 7
+    frame = ((samples << 3) | end_tag) << 6  # END and byte alignment
+    return frame.to_bytes(len(audio) + 8, 'big')
+
+
+def install_sonos_timing():
+    # pyatv 0.18 creates these objects internally; this process has one active playback task.
+    raop.RtspSession = SonosRtspSession
+    stream_client.TimingServer = SonosTimingServer
+    airplayv2.AirPlayV2 = SonosAirPlayV2
 
 
 class AirPlaySender:
@@ -33,6 +100,7 @@ class AirPlaySender:
         self.task = None
         self.failure = ''
         self.volume = None
+        self.sonos = False
         self.last_request = time.monotonic()
         self.lock = asyncio.Lock()
 
@@ -63,6 +131,7 @@ class AirPlaySender:
         self.task = asyncio.create_task(self.play())
 
     async def play(self):
+        scope = SONOS_TIMING.set({} if self.sonos else None)
         try:
             self.atv = await pyatv.connect(self.receivers[self.recipient], asyncio.get_running_loop(), protocol=Protocol.RAOP)
             if self.volume is not None:
@@ -77,14 +146,21 @@ class AirPlaySender:
                 self.position += 1
         except asyncio.CancelledError:
             raise
+        except TimeoutError as error:
+            self.failure = ('Der AirPlay-Empfänger antwortet nicht beim Einrichten des Audiostreams.'
+                            if str(error).startswith('no response to SETUP ')
+                            else 'Zeitüberschreitung beim Start der AirPlay-Wiedergabe.')
         except Exception as error:
             self.failure = type(error).__name__
         finally:
-            if self.atv is not None:
-                close = self.atv.close()
-                self.atv = None
-                if close:
-                    await asyncio.gather(*close, return_exceptions=True)
+            try:
+                if self.atv is not None:
+                    close = self.atv.close()
+                    self.atv = None
+                    if close:
+                        await asyncio.gather(*close, return_exceptions=True)
+            finally:
+                SONOS_TIMING.reset(scope)
 
     def is_source_url(self, url):
         return URL(url).origin() == URL(self.source.get('url', '')).origin()
@@ -169,6 +245,7 @@ class AirPlaySender:
                 self.recipient, self.tracks, self.position = recipient, tracks, 0
                 self.source = data.get('source', {})
                 self.volume = data.get('initial_volume')
+                self.sonos = data.get('sonos') is True
                 self.launch()
                 return {'ok':True}
             if action == 'status':
@@ -220,6 +297,7 @@ class AirPlaySender:
 
 
 async def main(folder):
+    install_sonos_timing()
     sender = AirPlaySender()
     token = secrets.token_hex(32)
     ready = folder / 'sender.json'
@@ -249,7 +327,7 @@ async def main(folder):
     await site.start()
     port = runner.addresses[0][1]
     pending = folder / (token + '.tmp')
-    pending.write_text(json.dumps({'port':port,'token':token}), encoding='utf-8')
+    pending.write_text(json.dumps({'protocol':SENDER_PROTOCOL,'port':port,'token':token}), encoding='utf-8')
     pending.replace(ready)
     try:
         await idle_timeout()
