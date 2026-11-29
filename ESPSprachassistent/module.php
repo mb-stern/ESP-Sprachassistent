@@ -567,7 +567,8 @@ class ESPSprachassistent extends IPSModule
                         'value' => (string) ($status['symcon']['endpoint'] ?? '')],
                     ['type' => 'PasswordTextBox', 'name' => 'MCPTokenInput', 'caption' => 'Neuer MCP-Token'],
                     ['type' => 'Label', 'caption' => 'Leere Schlüsselfelder behalten die am ESP gespeicherten Werte.'],
-                    ['type' => 'Button', 'caption' => 'Speichern und Verbindungen prüfen',
+                    ['type' => 'Button', 'caption' => isset($status['openai_diagnostics'])
+                            ? 'Speichern und Verbindungen prüfen' : 'Speichern und MCP prüfen',
                         'onClick' => 'ESPVOICE_SaveAndCheckAccess($id, $OpenAIInput, $MCPAddressInput, $MCPTokenInput);'],
                     ['type' => 'Label', 'name' => 'AccessFeedback', 'caption' => ''],
                 ]];
@@ -619,6 +620,7 @@ class ESPSprachassistent extends IPSModule
             $status === [] => 'Kein aktueller Abgleich mit dem ESP',
             $hasKey === false => 'Kein Schlüssel gespeichert',
             ($status['active'] ?? false) && ($status['voice_ready'] ?? false) => 'Sprachverbindung aktiv',
+            $hasKey && !isset($status['openai_diagnostics']) => 'Schlüssel gespeichert · Prüfung auf dieser Firmware nicht verfügbar',
             ($openai['running'] ?? false) === true => 'Prüfung läuft',
             ($openai['checked'] ?? false) !== true => $hasKey ? 'Schlüssel gespeichert · Noch nicht geprüft' : 'Schlüsselstatus unbekannt',
             $openaiHttp >= 200 && $openaiHttp < 300 => 'Schlüssel bei der letzten Prüfung bestätigt',
@@ -925,13 +927,17 @@ class ESPSprachassistent extends IPSModule
             $this->UpdateFormField('MCPTokenInput', 'value', '');
             $status = $this->PairedStatus();
             $checks = [];
-            if (($status['key_set'] ?? $status['key_saved'] ?? false) && isset($status['openai_diagnostics'])) {
-                $checks['OpenAI'] = ['/api/openai-test', 'openai_diagnostics'];
+            $messages = [];
+            if ($status['key_set'] ?? $status['key_saved'] ?? false) {
+                if (isset($status['openai_diagnostics'])) {
+                    $checks['OpenAI'] = ['/api/openai-test', 'openai_diagnostics'];
+                } else {
+                    $messages[] = 'Für die OpenAI-Schlüsselprüfung brauchst du Firmware 0.50.84 oder neuer.';
+                }
             }
             if (!empty($status['symcon']['endpoint'])) {
                 $checks['MCP'] = ['/api/mcp-test', 'mcp_diagnostics'];
             }
-            $messages = [];
             $poll = false;
             foreach ($checks as $name => [$path, $field]) {
                 if (!($status[$field]['running'] ?? false)) {

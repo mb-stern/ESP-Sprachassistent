@@ -22,7 +22,7 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.33 aktualisieren.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.34 aktualisieren.
 
 ### Musikzentrale
 
@@ -37,7 +37,7 @@ Die Musikzentrale sucht und steuert direkt vom Symcon-Server aus. Für diese Fun
 
 Nach der WLAN-Einrichtung die ESP-Discovery unter **Discovery-Instanzen** öffnen und die Geräteinstanz anlegen. Symcon startet die Kopplung nach dem Anlegen oder nach dem Übernehmen einer manuell eingetragenen ESP-Adresse. Symcon ermittelt seine lokale Adresse, richtet den Webhook ein und zeigt den Kopplungsstatus in der Instanz. Ist am ESP ein Web-Passwort gesetzt, dieses in der Instanz eintragen und übernehmen.
 
-Unter **OpenAI und MCP** siehst du pro gekoppeltem ESP die Ergebnisse der Verbindungsprüfungen. Mit **Speichern und Verbindungen prüfen** prüfst du auch bereits hinterlegte Zugänge. Leere Schlüsselfelder behalten die am ESP gespeicherten Werte. Der ESP prüft MCP lesend. Die separate OpenAI-Schlüsselprüfung ist ab Firmware 0.50.84 verfügbar und fragt die Modellliste ohne Sprachaufnahme ab.
+Unter **OpenAI und MCP** siehst du pro gekoppeltem ESP die Ergebnisse der Verbindungsprüfungen. Mit **Speichern und Verbindungen prüfen** prüfst du auch bereits hinterlegte Zugänge. Leere Schlüsselfelder behalten die am ESP gespeicherten Werte. Der ESP prüft MCP lesend. Die OpenAI-Schlüsselprüfung fragt ab Firmware 0.50.84 die Modellliste ohne Sprachaufnahme ab. Ältere Firmware zeigt **Speichern und MCP prüfen**.
 
 Unter **Standards für neue ESP-Lautsprecher** kann die Musikzentrale die allgemeinen Einstellungen eines gekoppelten ESP als Vorlage speichern. Gemeinsame Zugangsdaten lassen sich dort separat hinterlegen. Neue ESPs übernehmen die hinterlegten Werte bei der ersten bestätigten Kopplung. Gerätename, Raum, Lautstärke der laufenden Wiedergabe und zugewiesener Sprachausgabe-Player werden individuell konfiguriert.
 
