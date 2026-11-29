@@ -906,7 +906,9 @@ class SymconMusikzentrale extends IPSModule
             $members = array_map(static fn ($uid) => MusicPlayers::id('sonos', $uid), array_keys(reset($matching)));
         } elseif ($target['provider'] === 'lms') {
             $current = $this->ReadPlayer($target, $targets);
-            if (!($current['status_known'] ?? false)) throw new RuntimeException('Die aktuelle Player-Gruppe konnte nicht bestätigt werden.');
+            if (!($current['status_known'] ?? false)) {
+                throw new RuntimeException('«' . $target['name'] . '» ist über LMS gerade nicht erreichbar.');
+            }
             $leader = $current['group_id'];
             $members = $current['members'];
         }
