@@ -12,10 +12,12 @@ import struct
 import tempfile
 import time
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 from aiohttp import BasicAuth, ClientError, ClientSession, ClientTimeout, web
 from PIL import Image
 import pyatv
+from pyatv import exceptions
 from pyatv.const import DeviceState, Protocol
 from pyatv.interface import MediaMetadata
 from pyatv.protocols import raop
@@ -28,7 +30,7 @@ from yarl import URL
 
 
 ARTWORK_LIMIT = 512 * 1024
-SENDER_PROTOCOL = 3
+SENDER_PROTOCOL = 4
 SONOS_TIMING = ContextVar('sonos_timing', default=None)
 TRACK_OFFSET = ContextVar('track_offset', default=0)
 
@@ -48,6 +50,8 @@ class SonosTimingServer(TimingServer):
 
 
 class SonosRtspSession(RtspSession):
+    audio_drained = False
+
     async def setup(self, headers=None, body=None):
         sockets = SONOS_TIMING.get()
         if sockets is not None and isinstance(body, dict) and body.get('streams'):
@@ -63,6 +67,25 @@ class SonosRtspSession(RtspSession):
                 transport.sendto(request, (self.connection.remote_ip, peer_port))
                 await asyncio.sleep(0.4)
         return response
+
+    async def teardown(self, rtsp_session):
+        if not self.audio_drained:
+            return await super().teardown(rtsp_session)
+        if self.connection.transport is None:
+            return None
+        try:
+            return await asyncio.wait_for(super().teardown(rtsp_session), timeout=1.5)
+        except (TimeoutError, ConnectionError, exceptions.ConnectionLostError):
+            # Sonos may close the control connection once the final audio is delivered.
+            # Allow pyatv to clean up the audio sockets before the next track starts.
+            return None
+
+
+class SonosStreamClient(stream_client.StreamClient):
+    async def _stream_data(self, source, transport):
+        await super()._stream_data(source, transport)
+        if SONOS_TIMING.get() is not None and not transport.is_closing():
+            self.rtsp.audio_drained = self.context.padding_sent >= self.context.latency
 
 
 class SonosAirPlayV2(airplayv2.AirPlayV2):
@@ -100,6 +123,7 @@ def alac_stereo_frame(audio):
 def install_sonos_timing():
     # pyatv 0.18 creates these objects internally; this process has one active playback task.
     raop.RtspSession = SonosRtspSession
+    raop.StreamClient = SonosStreamClient
     stream_client.TimingServer = SonosTimingServer
     airplayv2.AirPlayV2 = SonosAirPlayV2
     audio_source.FileSource = ResumableFileSource
@@ -149,21 +173,56 @@ class AirPlaySender:
         self.paused = False
         self.task = asyncio.create_task(self.play())
 
+    async def close_receiver(self):
+        atv, self.atv = self.atv, None
+        if atv is not None:
+            close = atv.close()
+            if close:
+                await asyncio.gather(*close, return_exceptions=True)
+
+    async def current_sonos_volume(self):
+        address = self.receivers[self.recipient].address
+        service = 'urn:schemas-upnp-org:service:RenderingControl:1'
+        body = ('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>'
+                f'<u:GetVolume xmlns:u="{service}"><InstanceID>0</InstanceID><Channel>Master</Channel>'
+                '</u:GetVolume></s:Body></s:Envelope>')
+        headers = {'SOAPACTION': f'"{service}#GetVolume"', 'Content-Type': 'text/xml; charset=utf-8'}
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=0.7)) as session:
+                async with session.post(f'http://{address}:1400/MediaRenderer/RenderingControl/Control',
+                                        data=body, headers=headers, allow_redirects=False) as reply:
+                    if reply.status != 200:
+                        return self.volume
+                    document = ElementTree.fromstring(await reply.content.read(4096))
+            volume = int(document.findtext('.//{*}CurrentVolume', ''))
+            if 0 <= volume <= 100:
+                return volume
+        except (ClientError, TimeoutError, ElementTree.ParseError, ValueError):
+            pass
+        return self.volume
+
     async def play(self):
         scope = SONOS_TIMING.set({} if self.sonos else None)
         try:
-            self.atv = await pyatv.connect(self.receivers[self.recipient], asyncio.get_running_loop(), protocol=Protocol.RAOP)
-            if self.volume is not None:
-                await self.atv.audio.set_volume(self.volume)
             while self.position < len(self.tracks):
                 item = self.tracks[self.position]
                 metadata = MediaMetadata(title=item.get('title'), artist=item.get('artist'), album=item.get('album'))
+                if self.atv is None:
+                    if self.sonos:
+                        SONOS_TIMING.get().clear()
+                    self.atv = await pyatv.connect(self.receivers[self.recipient], asyncio.get_running_loop(), protocol=Protocol.RAOP)
+                    if self.volume is not None:
+                        await self.atv.audio.set_volume(self.volume)
                 if item.get('kind') == 'station':
                     await self.atv.stream.stream_file(item['url'], metadata=metadata)
                 else:
                     await self.play_track(item, metadata)
+                if self.sonos:
+                    await self.close_receiver()
                 self.offset = 0
                 self.position += 1
+                if self.sonos and self.position < len(self.tracks):
+                    self.volume = await self.current_sonos_volume()
         except asyncio.CancelledError:
             raise
         except TimeoutError as error:
@@ -173,12 +232,10 @@ class AirPlaySender:
         except Exception as error:
             self.failure = type(error).__name__
         finally:
+            if self.failure and len(self.tracks) > 1:
+                self.failure = f'Titel {self.position + 1} von {len(self.tracks)} · {self.failure}'
             try:
-                if self.atv is not None:
-                    close = self.atv.close()
-                    self.atv = None
-                    if close:
-                        await asyncio.gather(*close, return_exceptions=True)
+                await self.close_receiver()
             finally:
                 SONOS_TIMING.reset(scope)
 
@@ -329,6 +386,8 @@ class AirPlaySender:
             return {'state':'stopped'}
         if self.task is not None and self.task.done():
             return {'state':'error', 'playback_error':self.failure} if self.failure else {'state':'stopped'}
+        if self.position >= len(self.tracks):
+            return {'state':'stopped'}
         item = self.tracks[self.position]
         state = 'paused' if self.paused else 'buffering'
         volume = None
@@ -367,7 +426,7 @@ async def main(folder):
         return web.json_response(result)
 
     async def idle_timeout():
-        while sender.atv is not None or sender.paused or time.monotonic() - sender.last_request < 90:
+        while (sender.task is not None and not sender.task.done()) or sender.paused or time.monotonic() - sender.last_request < 90:
             await asyncio.sleep(5)
 
     app = web.Application(client_max_size=262144)
