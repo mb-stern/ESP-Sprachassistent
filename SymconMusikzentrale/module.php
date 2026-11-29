@@ -736,6 +736,29 @@ class SymconMusikzentrale extends IPSModule
         return true;
     }
 
+    private static function DistinctRadioText(array $item): string
+    {
+        $text = (string) $item['radio_text'];
+        if (trim($text) === '') return $text;
+
+        $normalize = static function (string $value): string {
+            $value = preg_replace('/\s*[-–—]\s*/u', ' - ', $value) ?? $value;
+            return trim(preg_replace('/\s+/u', ' ', $value) ?? $value);
+        };
+        $title = trim((string) ($item['title'] ?? ''));
+        $artist = trim((string) ($item['artist'] ?? ''));
+        $displayed = [(string) ($item['station'] ?? ''), $title, $artist, (string) ($item['album'] ?? '')];
+        if ($title !== '' && $artist !== '') {
+            $displayed[] = $artist . ' - ' . $title;
+            $displayed[] = $title . ' - ' . $artist;
+        }
+        $pattern = '/\A' . preg_quote($normalize($text), '/') . '\z/iu';
+        foreach ($displayed as $value) {
+            if (preg_match($pattern, $normalize($value)) === 1) return '';
+        }
+        return $text;
+    }
+
     private function Outputs(array $targets): array
     {
         $snapshot = $this->Snapshot();
@@ -748,6 +771,9 @@ class SymconMusikzentrale extends IPSModule
             if (!$target['allowed'] || !isset($snapshot[$id])) continue;
             $row = $snapshot[$id];
             $item = array_intersect_key($row, $fields);
+            if (!empty($item['radio_text'])) {
+                $item['radio_text'] = self::DistinctRadioText($item);
+            }
             if (($row['cover_url'] ?? '') !== '') {
                 $ref = hash('sha256', $id . '|' . $row['cover_url']);
                 $references[$ref] = ['target' => $id, 'url' => $row['cover_url']];
