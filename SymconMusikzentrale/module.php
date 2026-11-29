@@ -237,14 +237,13 @@ class SymconMusikzentrale extends IPSModule
             $found[] = ['id' => $row['provider'] . '|' . $row['url'] . '|' . str_replace('|', ' ', $row['name']),
                 'name' => $row['name'] . ' · ' . $row['url']];
         }
-        $serverChoices = self::Choices($this->Attribute('Sources'));
         $players = array_map(
             static fn ($player) => ['id' => $player['id'], 'name' => $player['name'] . ' · ' .
                 strtoupper($player['provider']) . ($player['allowed'] ? ' · freigegeben' : '')],
             $this->Attribute('Players')
         );
         $form['actions'][1]['items'][0]['options'] = self::Choices($found);
-        $form['actions'][1]['items'][7]['options'] = $serverChoices;
+        $form['actions'][1]['items'][7]['options'] = $this->SavedMusicServers('lms');
         $form['actions'][2]['items'][2]['options'] = self::Choices($players);
         $defaults = $this->Attribute('SpeakerDefaults');
         foreach (IPS_GetInstanceListByModuleID(self::SPEAKER) as $instance) {
@@ -268,6 +267,25 @@ class SymconMusikzentrale extends IPSModule
         $this->UpdateFormField('Provider', 'value', $fields[0]);
         $this->UpdateFormField('ServerUrl', 'value', $fields[1]);
         $this->UpdateFormField('ServerName', 'value', $fields[2]);
+        $this->ChangeMusicProvider($fields[0]);
+    }
+
+    private function SavedMusicServers(string $provider): array
+    {
+        return self::Choices(array_filter($this->Attribute('Sources'),
+            static fn ($server) => $server['provider'] === $provider));
+    }
+
+    public function ChangeMusicProvider(string $provider): void
+    {
+        if (!in_array($provider, ['plex', 'lms'], true)) return;
+        $lms = $provider === 'lms';
+        $this->UpdateFormField('PlexToken', 'visible', !$lms);
+        $this->UpdateFormField('LmsUser', 'visible', $lms);
+        $this->UpdateFormField('LmsPassword', 'visible', $lms);
+        $this->UpdateFormField('SavedServer', 'value', '');
+        $this->UpdateFormField('SavedServer', 'options',
+            json_encode($this->SavedMusicServers($provider), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     public function SaveSpeakerDefaults(int $speaker, string $endpoint, string $token, string $openai, bool $clear): string

@@ -4,14 +4,14 @@
     {"type":"Button","caption":"Im lokalen Netz suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"},
     {"type":"ExpansionPanel","caption":"Musikserver","items":[
       {"type":"Select","name":"DiscoveredServer","caption":"Gefundener Musikserver","options":[],"onChange":"MUSIKZENTRALE_ChooseMusicServer($id, $DiscoveredServer);"},
-      {"type":"Select","name":"Provider","caption":"Servertyp","options":[{"caption":"Plex","value":"plex"},{"caption":"LMS","value":"lms"}],"value":"lms"},
+      {"type":"Select","name":"Provider","caption":"Servertyp","options":[{"caption":"Plex","value":"plex"},{"caption":"LMS","value":"lms"}],"value":"lms","onChange":"MUSIKZENTRALE_ChangeMusicProvider($id, $Provider);"},
       {"type":"ValidationTextBox","name":"ServerUrl","caption":"Lokale Serveradresse mit Port"},
       {"type":"ValidationTextBox","name":"ServerName","caption":"Name des Musikservers"},
-      {"type":"PasswordTextBox","name":"PlexToken","caption":"Plex-Token"},
+      {"type":"PasswordTextBox","name":"PlexToken","caption":"Plex-Token","visible":false},
       {"type":"ValidationTextBox","name":"LmsUser","caption":"LMS-Benutzer (optional)"},
       {"type":"PasswordTextBox","name":"LmsPassword","caption":"LMS-Passwort (optional)"},
       {"type":"Select","name":"SavedServer","caption":"Eingerichteter Server","options":[]},
-      {"type":"Button","caption":"Speichern und Verbindung prüfen","onClick":"echo MUSIKZENTRALE_SaveMusicServer($id, $Provider, $ServerUrl, $ServerName, $PlexToken, $LmsUser, $LmsPassword);"},
+      {"type":"Button","caption":"Speichern und Verbindung prüfen","onClick":"echo MUSIKZENTRALE_SaveMusicServer($id, $Provider, $ServerUrl, $ServerName, $PlexToken ?? '', $LmsUser ?? '', $LmsPassword ?? '');"},
       {"type":"Button","caption":"Gewählten Serverzugang löschen","onClick":"echo MUSIKZENTRALE_DeleteMusicServer($id, $SavedServer);"},
       {"type":"Label","caption":"Radio Browser ist bereits als Quelle verfügbar. Leere Zugangsfelder behalten gespeicherte Werte."}
     ]},
