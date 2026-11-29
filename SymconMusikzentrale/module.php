@@ -15,12 +15,13 @@ class SymconMusikzentrale extends IPSModule
     private const SPEAKER = '{AC4EC68E-0577-4D25-B53E-C43E9857FC74}';
     private const KINDS = ['artist', 'album', 'track', 'station'];
     private const COMMANDS = ['start', 'pause', 'stop', 'previous', 'next'];
+    private const PLAYBACK_METADATA = ['title', 'album', 'artist', 'station', 'radio_text', 'uri', 'cover_url'];
     private ?MusicNetwork $network = null;
 
     public function Create()
     {
         parent::Create();
-        foreach (['Sources', 'Players', 'Selection', 'LastRadio'] as $attribute) {
+        foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SonosSatellites'] as $attribute) {
             $this->RegisterAttributeString($attribute, '{}');
         }
         $this->RegisterTimer('MusicStatus', 0, 'MUSIKZENTRALE_UpdatePlayback($_IPS["TARGET"]);');
@@ -61,6 +62,11 @@ class SymconMusikzentrale extends IPSModule
     private function Store(string $name, array $value): void
     {
         $this->WriteAttributeString($name, json_encode($value, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
+    private function Players(): array
+    {
+        return array_diff_key($this->Attribute('Players'), $this->Attribute('SonosSatellites'));
     }
 
     private function BufferArray(string $name): array
@@ -165,9 +171,11 @@ class SymconMusikzentrale extends IPSModule
             $this->StoreBuffer('DiscoveredSources', $sources);
             $this->Store('Sources', $saved);
             $this->Store('Players', $players);
+            $this->SetBuffer('SonosGroups', '');
+            $this->SonosGroups($players);
             $this->PublishMusicConfiguration();
             $this->ReloadForm();
-            return sprintf('%d Musikserver gefunden. %d Player in der Liste.', count($sources), count($players));
+            return sprintf('%d Musikserver gefunden. %d Player in der Liste.', count($sources), count($this->Players()));
         } catch (RuntimeException $error) {
             return $error->getMessage();
         }
@@ -321,7 +329,7 @@ class SymconMusikzentrale extends IPSModule
             'Ident' => $player['id'], 'Enabled' => $player['allowed'], 'Name' => $player['name'],
             'Provider' => ['sonos' => 'Sonos', 'bose' => 'Bose', 'lms' => 'LMS'][$player['provider']],
             'Address' => $player['provider'] === 'lms' ? $player['url'] : parse_url($player['url'], PHP_URL_HOST),
-        ], $this->Attribute('Players')));
+        ], $this->Players()));
     }
 
     private function RefreshMusicLists(): void
@@ -408,7 +416,7 @@ class SymconMusikzentrale extends IPSModule
 
     public function PlayerRowForm(string $id): string
     {
-        $player = $this->Attribute('Players')[$id] ?? null;
+        $player = $this->Players()[$id] ?? null;
         $address = ['type' => 'ValidationTextBox', 'name' => 'EditPlayerAddress',
             'caption' => 'Sonos- oder Bose-IPv4-Adresse', 'value' => ''];
         $form = [$address];
@@ -502,7 +510,9 @@ class SymconMusikzentrale extends IPSModule
     public function UpdatePlayback(): void
     {
         if (IPS_GetKernelRunlevel() !== KR_READY || !$this->Primary()) return;
-        $targets = array_filter($this->Attribute('Players'), static fn ($row) => $row['allowed']);
+        $before = $this->Attribute('SonosSatellites');
+        $this->SonosGroups($this->Players());
+        $targets = array_filter($this->Players(), static fn ($row) => $row['allowed']);
         if ($targets !== []) {
             $ids = array_keys($targets);
             $priority = array_values(array_intersect($this->BufferArray('PlaybackRefresh'), $ids));
@@ -516,8 +526,13 @@ class SymconMusikzentrale extends IPSModule
             }
             $this->ReadPlayer($targets[$id], $targets);
             $this->AdvanceBose($id);
+            $this->RefreshSonosGroupSnapshots($targets);
         }
-        $this->PublishPlayback($targets);
+        if ($before !== $this->Attribute('SonosSatellites')) {
+            $this->PublishMusicConfiguration();
+        } else {
+            $this->PublishPlayback($targets);
+        }
     }
 
     private function QueuePlaybackRefresh(string $id): void
@@ -588,16 +603,22 @@ class SymconMusikzentrale extends IPSModule
         if (($saved['time'] ?? 0) >= time() - 5) return $saved['groups'];
         $groups = [];
         $examined = [];
+        $satellites = $this->Attribute('SonosSatellites');
+        $previous = $satellites;
         $api = new MusicPlayers($this->Network());
         foreach ($targets as $target) {
-            if ($target['provider'] !== 'sonos' || isset($examined[$target['uid']])) continue;
+            if ($target['provider'] !== 'sonos' || isset($examined[$target['uid']]) || isset($satellites[$target['id']])) continue;
             try {
-                foreach ($api->sonosGroups($target) as $leader => $members) {
+                $bonded = [];
+                foreach ($api->sonosGroups($target, $bonded) as $leader => $members) {
                     $groups[$leader] = $members;
                     $examined += $members;
                 }
+                $satellites += array_fill_keys($bonded, true);
             } catch (RuntimeException) {}
         }
+        foreach ($examined as $uid => $location) unset($satellites[MusicPlayers::id('sonos', $uid)]);
+        if ($satellites !== $previous) $this->Store('SonosSatellites', $satellites);
         $this->StoreBuffer('SonosGroups', ['time' => time(), 'groups' => $groups]);
         return $groups;
     }
@@ -628,10 +649,9 @@ class SymconMusikzentrale extends IPSModule
             $status = $api->status($target, $this->Server($target), $reader);
             if ($target['provider'] === 'sonos') {
                 $status['state'] = $this->SonosPlaybackState($coordinator, $status['state']);
+                if (!isset($status['volume']) && isset($last[$id]['volume'])) $status['volume'] = $last[$id]['volume'];
                 if ($status['state'] === 'paused' && ($last[$id]['group_id'] ?? '') === $coordinator) {
-                    $status += array_intersect_key($last[$id], array_flip(
-                        ['title', 'album', 'artist', 'station', 'radio_text', 'uri', 'cover_url']
-                    ));
+                    $status += array_intersect_key($last[$id], array_fill_keys(self::PLAYBACK_METADATA, true));
                 }
             }
             if (isset($status['cover_base'])) {
@@ -667,29 +687,42 @@ class SymconMusikzentrale extends IPSModule
             $row += ['state' => 'unavailable', 'status_known' => false, 'stale' => false];
         }
         $last[$id] = $row;
+        if ($target['provider'] === 'sonos' && $row['status_known']) {
+            $fields = array_fill_keys(['state', ...self::PLAYBACK_METADATA], true);
+            $shared = array_intersect_key($row, $fields);
+            foreach ($members as $member) {
+                if ($member === $id || !($last[$member]['status_known'] ?? false) ||
+                    $last[$member]['group_id'] !== $coordinator) continue;
+                $last[$member] = $shared + array_diff_key($last[$member], $fields);
+            }
+        }
         $this->StoreBuffer('Playback', $last);
         return $row;
     }
 
-    private function RefreshSonosGroupSnapshots(array $targets, array $affected): void
+    private function RefreshSonosGroupSnapshots(array $targets, ?array $affected = null): void
     {
         $snapshot = $this->Snapshot();
+        $changed = false;
         $allowed = array_filter($targets, static fn ($target) => $target['allowed']);
         foreach ($this->SonosGroups($targets) as $leader => $rooms) {
             $members = array_map(static fn ($uid) => MusicPlayers::id('sonos', $uid), array_keys($rooms));
-            if (!array_intersect($members, $affected)) continue;
+            if ($affected !== null && !array_intersect($members, $affected)) continue;
             $coordinator = MusicPlayers::id('sonos', $leader);
             $allAllowed = array_diff($members, array_keys($allowed)) === [];
             foreach ($members as $member) {
-                if (!isset($snapshot[$member]) || !($snapshot[$member]['status_known'] ?? false)) continue;
-                $snapshot[$member] = array_replace($snapshot[$member], [
+                if (!isset($allowed[$member], $snapshot[$member])) continue;
+                $row = array_replace($snapshot[$member], [
                     'group_id' => $coordinator, 'members' => $members, 'group_size' => count($members),
                     'grouped' => count($members) > 1, 'group_volume_sync' => $allAllowed,
                     'card_transport' => $allAllowed && $member === $coordinator,
                 ]);
+                if ($row === $snapshot[$member]) continue;
+                $snapshot[$member] = $row;
+                $changed = true;
             }
         }
-        $this->StoreBuffer('Playback', $snapshot);
+        if ($changed) $this->StoreBuffer('Playback', $snapshot);
     }
 
     private function ResolvePlayerArt(string $origin, string $art): string
@@ -878,7 +911,7 @@ class SymconMusikzentrale extends IPSModule
     {
         $this->UpdateVisualizationValue(json_encode([
             'event' => 'music_configuration_changed',
-            'state' => $this->State($this->Sources(), $this->Attribute('Players')),
+            'state' => $this->State($this->Sources(), $this->Players()),
         ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
         if ($this->Primary()) $this->SetTimerInterval('SpeechTargetsSync', 1500);
     }
@@ -895,7 +928,7 @@ class SymconMusikzentrale extends IPSModule
         $rows = [];
         $servers = [];
         $sources = $this->Attribute('Sources');
-        foreach ($this->Attribute('Players') as $target) {
+        foreach ($this->Players() as $target) {
             if (!$target['allowed'] || count($rows) >= 24) continue;
             $row = ['provider' => $target['provider'], 'name' => $target['name'], 'uuid' => $target['uid']];
             if ($target['provider'] === 'lms') {
@@ -1116,8 +1149,9 @@ class SymconMusikzentrale extends IPSModule
                 $action = $args['action'] ?? '';
                 if (!in_array($action, ['group_join', 'group_leave'], true)) throw new RuntimeException('Ungültige Gruppenaktion.');
                 $tid = self::Text($args['target_id'] ?? null);
-                $target = $this->Player($this->Attribute('Players'), $tid);
-                [$leader, $members] = $this->Group($target, $this->Attribute('Players'), null);
+                $targets = $this->Players();
+                $target = $this->Player($targets, $tid);
+                [$leader, $members] = $this->Group($target, $targets, null);
                 $this->MusicRequest(['action' => $action, 'target_id' => $leader['id'],
                     'member_id' => $args['member_id'] ?? '', 'expected_members' => $members]);
                 $this->PublishMusicConfiguration();
@@ -1197,7 +1231,7 @@ class SymconMusikzentrale extends IPSModule
     protected function MusicRequest(array $input): array
     {
         $sources = $this->Sources();
-        $targets = $this->Attribute('Players');
+        $targets = $this->Players();
         $catalog = new MusicCatalog($this->Network());
         $api = new MusicPlayers($this->Network());
         $action = $input['action'] ?? '';
@@ -1289,7 +1323,8 @@ class SymconMusikzentrale extends IPSModule
             case 'group_sync_volume':
                 $target = $this->Player($targets, self::Text($input['target_id'] ?? null));
                 if ($target['provider'] === 'bose') throw new RuntimeException('Gruppierung steht für Sonos und LMS zur Verfügung.');
-                [$master, $members] = $this->Group($target, $targets, self::Ids($input['expected_members'] ?? null, $targets));
+                $topology = $target['provider'] === 'sonos' ? $api->sonosGroups($target) : null;
+                [$master, $members] = $this->Group($target, $targets, self::Ids($input['expected_members'] ?? null, $targets), $topology);
                 if ($action === 'group_join' || $action === 'group_leave') {
                     $member = $this->Player($targets, self::Text($input['member_id'] ?? null));
                     $join = $action === 'group_join';
@@ -1297,6 +1332,17 @@ class SymconMusikzentrale extends IPSModule
                         ($master['provider'] === 'lms' && $master['url'] !== $member['url']) ||
                         $join === in_array($member['id'], $members, true)) throw new RuntimeException('Ungültige Gruppenänderung.');
                     $successor = null;
+                    $affected = [...$members, $member['id']];
+                    if ($join && $topology !== null) {
+                        [$previousLeader, $previousMembers] = $this->Group($member, $targets, null, $topology);
+                        $affected = array_values(array_unique([...$affected, ...$previousMembers]));
+                        $remaining = array_values(array_diff($previousMembers, [$member['id']]));
+                        if ($previousLeader['id'] === $member['id'] && $remaining !== []) {
+                            $successor = $targets[$remaining[0]];
+                            $api->handOverSonosGroup($member, $successor);
+                            $this->RememberSonosPause($successor['id'], isset($this->BufferArray('SonosPaused')[$member['id']]));
+                        }
+                    }
                     if ($master['id'] === $member['id']) {
                         $remaining = array_values(array_diff($members, [$master['id']]));
                         if ($master['provider'] !== 'sonos' || $remaining === []) {
@@ -1317,7 +1363,7 @@ class SymconMusikzentrale extends IPSModule
                         if ($successor !== null && !($this->Snapshot()[$successor['id']]['status_known'] ?? false)) {
                             $this->ReadPlayer($successor, $targets);
                         }
-                        $this->RefreshSonosGroupSnapshots($targets, [...$members, $member['id']]);
+                        $this->RefreshSonosGroupSnapshots($targets, $affected);
                         $observedGroup = $updated['group_id'] ?? '';
                         if ($observedGroup !== ($join ? $master['id'] : $member['id'])) {
                             $this->SetBuffer('SonosGroups', '');

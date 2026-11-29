@@ -90,17 +90,22 @@ final class MusicPlayers
         return $target;
     }
 
-    public function sonosGroups(array $target): array
+    public function sonosGroups(array $target, ?array &$satellites = null): array
     {
         $reply = $this->net->soap($target, 'ZoneGroupTopology', 'GetZoneGroupState', [], 900);
         $xml = MusicNetwork::xml(MusicNetwork::node($reply, 'ZoneGroupState'));
         $groups = [];
+        $satellites = [];
         foreach ($xml->xpath('//*[local-name()="ZoneGroup"]') ?: [] as $group) {
             $leader = (string) $group['Coordinator'];
             $members = [];
-            foreach ($group->xpath('./*[local-name()="ZoneGroupMember"]') ?: [] as $member) {
+            foreach ($group->xpath('.//*[local-name()="ZoneGroupMember" or local-name()="Satellite"]') ?: [] as $member) {
                 $uid = (string) $member['UUID'];
-                if ((string) $member['Invisible'] === '1' || !preg_match('/\ARINCON_[0-9A-Za-z]+\z/', $uid)) continue;
+                if (!preg_match('/\ARINCON_[0-9A-Za-z]+\z/', $uid)) continue;
+                if ($member->getName() === 'Satellite' || (string) $member['Invisible'] === '1') {
+                    $satellites[] = self::id('sonos', $uid);
+                    continue;
+                }
                 $members[$uid] = (string) $member['Location'];
             }
             if (isset($members[$leader])) $groups[$leader] = $members;
@@ -171,10 +176,18 @@ final class MusicPlayers
             ];
         }
         $status = $this->sonosTransportState($reader);
-        $row = ['state' => $status, 'volume' => $this->readVolume($target, $source)];
+        $row = ['state' => $status];
+        try {
+            $row['volume'] = $this->readVolume($target, $source);
+        } catch (RuntimeException) {}
         if (!$metadata || !in_array($status, ['playing', 'paused', 'buffering'], true)) return $row;
-        $position = $this->net->soap($reader, 'AVTransport', 'GetPositionInfo', ['InstanceID' => 0], 700);
+        try {
+            $position = $this->net->soap($reader, 'AVTransport', 'GetPositionInfo', ['InstanceID' => 0], 700);
+        } catch (RuntimeException) {
+            return $row;
+        }
         $uri = MusicNetwork::node($position, 'TrackURI');
+        if (str_starts_with($uri, 'x-sonos-htastream:')) return $row + ['title' => 'TV', 'uri' => $uri];
         $raw = MusicNetwork::node($position, 'TrackMetaData');
         if ($raw === '' || $raw === 'NOT_IMPLEMENTED') return $row;
         try {

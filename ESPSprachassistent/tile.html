@@ -342,6 +342,15 @@ function button(text, action) {
     return control;
 }
 
+function targetAvailable(target, outputs = state.outputs) {
+    const output = outputs.find(row => row.target_id === target.id);
+    return output ? output.state !== 'unavailable' : target.available !== false;
+}
+
+function choiceText(row, unavailable) {
+    return ' ' + row.name + (unavailable ? ' · nicht erreichbar' : '');
+}
+
 function choices(container, rows, selected) {
     container.replaceChildren();
     for (const row of rows) {
@@ -351,8 +360,8 @@ function choices(container, rows, selected) {
         input.type = 'checkbox';
         input.value = row.id;
         input.checked = selected.includes(row.id);
-        input.disabled = row.available === false;
-        label.append(input, ' ' + row.name + (input.disabled ? ' · nicht erreichbar' : ''));
+        input.disabled = container.id === 'targets' ? !targetAvailable(row) : row.available === false;
+        label.append(input, choiceText(row, input.disabled));
         container.append(label);
     }
 }
@@ -559,9 +568,9 @@ function appendPlaybackGroup(card, item, members, outputs) {
     const candidates = new Map(members.map(room => [room.target_id, room]));
     const home = state.targets.find(room => room.id === item.group_id);
     for (const target of state.targets) {
-        if (candidates.has(target.id) || !home || target.available === false || systemFor(target) !== systemFor(home)) continue;
-        const output = outputs.find(room => room.target_id === target.id);
-        if (output?.group_size === 1 && !output.stale && output.status_known) candidates.set(target.id, output);
+        if (candidates.has(target.id) || !home || systemFor(target) !== systemFor(home) ||
+            !targetAvailable(target, outputs)) continue;
+        candidates.set(target.id, {target_id: target.id, target_name: target.name});
     }
     for (const room of candidates.values()) {
         const isMember = expected.includes(room.target_id);
@@ -760,6 +769,14 @@ function applyPlaybackReply(outputs, revision) {
     if (!state || revision !== playbackRevision || !Array.isArray(outputs)) return false;
     state.outputs = outputs;
     if (waitingState?.revision === revision) waitingState.next.outputs = outputs;
+    for (const input of el('targets').querySelectorAll('input')) {
+        const target = state.targets.find(row => row.id === input.value);
+        if (!target) continue;
+        const disabled = !targetAvailable(target, outputs);
+        if (disabled === input.disabled) continue;
+        input.disabled = disabled;
+        input.nextSibling.textContent = choiceText(target, disabled);
+    }
     renderOutputs(outputs);
     void loadCover();
     return true;
