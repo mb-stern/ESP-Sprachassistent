@@ -712,12 +712,14 @@ class ESPSprachassistent extends IPSModule
             if ($test) {
                 $fields = [['type' => 'ValidationTextBox', 'name' => 'TestFirmwareAddress',
                     'caption' => 'Nextcloud-Freigabelink oder HTTPS-Adresse zu ota-test.json (optional)',
-                    'value' => (string) ($channel['url'] ?? ''),
-                    'onChange' => 'ESPVOICE_SaveTestFirmwareAddress($id, $TestFirmwareAddress);']];
+                    'value' => (string) ($channel['url'] ?? '')],
+                    ['type' => 'Button', 'caption' => 'Testlink übernehmen',
+                        'onClick' => 'ESPVOICE_SaveTestFirmwareAddress($id, $TestFirmwareAddress);']];
             } else {
                 $fields = [['type' => 'CheckBox', 'name' => 'AutoFirmware', 'caption' => 'Reguläre Updates automatisch installieren',
-                    'value' => (bool) ($update['auto_install'] ?? false),
-                    'onChange' => 'ESPVOICE_SetAutoFirmware($id, $AutoFirmware);']];
+                    'value' => (bool) ($update['auto_install'] ?? false)],
+                    ['type' => 'Button', 'caption' => 'Update-Einstellung übernehmen',
+                        'onClick' => 'ESPVOICE_SetAutoFirmware($id, $AutoFirmware);']];
             }
             $items[] = ['type' => 'ExpansionPanel', 'caption' => $test ? 'Testversion' : 'Reguläre Firmware',
                 'items' => array_merge($fields, self::FirmwareFields($status, $test))];
@@ -779,6 +781,7 @@ class ESPSprachassistent extends IPSModule
         try {
             $status = $this->PairedStatus();
             $this->Api('/api/update', ['action' => 'auto_install', 'enabled' => $enabled], 5);
+            $this->UpdateFormField('FirmwareStatus', 'caption', 'Update-Einstellung am ESP gespeichert.');
         } catch (RuntimeException $error) {
             if (isset($status['update']['auto_install'])) {
                 $this->UpdateFormField('AutoFirmware', 'value', $status['update']['auto_install']);
@@ -876,30 +879,36 @@ class ESPSprachassistent extends IPSModule
     {
         return ['type' => 'ExpansionPanel', 'caption' => 'Nextcloud-Diagnose', 'items' => [
             ['type' => 'ValidationTextBox', 'name' => 'DiagnosticsAddress', 'caption' => 'HTTPS-Freigabe des Diagnoseordners (optional)',
-                'value' => (string) ($upload['url'] ?? ''),
-                'onChange' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled);'],
+                'value' => (string) ($upload['url'] ?? '')],
             ['type' => 'CheckBox', 'name' => 'DiagnosticsEnabled', 'caption' => 'Diagnose-Upload aktivieren',
-                'value' => (bool) ($upload['enabled'] ?? false),
-                'onChange' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled);'],
+                'value' => (bool) ($upload['enabled'] ?? false)],
             ['type' => 'CheckBox', 'name' => 'DiagnosticsCloudWords', 'caption' => 'Wortlaut der OpenAI-Weckwortprüfung hochladen',
-                'value' => (bool) ($upload['cloud_words'] ?? false), 'enabled' => (bool) ($upload['active'] ?? false),
-                'onChange' => 'ESPVOICE_SetDiagnosticsCloudWords($id, $DiagnosticsCloudWords);'],
+                'value' => (bool) ($upload['cloud_words'] ?? false), 'enabled' => (bool) ($upload['active'] ?? false)],
+            ['type' => 'Button', 'caption' => 'Diagnose-Einstellungen übernehmen',
+                'onClick' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled, $DiagnosticsCloudWords ?? null);'],
             ['type' => 'Label', 'name' => 'DiagnosticsUploadStatus', 'caption' => ''],
         ]];
     }
 
-    public function SaveDiagnosticsUpload(string $url, bool $enabled): void
+    public function SaveDiagnosticsUpload(string $url, bool $enabled, ?bool $cloudWords = null): void
     {
         $status = [];
         try {
             $status = $this->PairedStatus()['diagnostics_upload'] ?? [];
-            $info = $this->Api('/api/wake-diag', ['action' => 'configure_upload', 'url' => trim($url), 'enabled' => $enabled], 5);
-            $this->UpdateFormField('DiagnosticsAddress', 'value', $info['url'] ?? trim($url));
-            $this->UpdateFormField('DiagnosticsCloudWords', 'enabled', (bool) ($info['active'] ?? false));
+            $url = trim($url);
+            if ($url !== ($status['url'] ?? '') || $enabled !== ($status['enabled'] ?? false)) {
+                $status = $this->Api('/api/wake-diag', ['action' => 'configure_upload', 'url' => $url, 'enabled' => $enabled], 5) + $status;
+            }
+            if ($cloudWords !== null && $cloudWords !== ($status['cloud_words'] ?? false)) {
+                $status = $this->Api('/api/wake-diag', ['action' => 'configure_cloud_words', 'enabled' => $cloudWords], 5) + $status;
+            }
+            $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url'] ?? $url);
+            $this->UpdateFormField('DiagnosticsCloudWords', 'enabled', (bool) ($status['active'] ?? false));
             $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $enabled ? 'Diagnose-Upload aktiv.' : 'Diagnose-Upload aus.');
         } catch (RuntimeException $error) {
             if (isset($status['url'])) $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url']);
             if (isset($status['enabled'])) $this->UpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
+            if (isset($status['cloud_words'])) $this->UpdateFormField('DiagnosticsCloudWords', 'value', $status['cloud_words']);
             $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $error->getMessage());
         }
     }

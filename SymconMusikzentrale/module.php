@@ -24,6 +24,10 @@ class SymconMusikzentrale extends IPSModule
     {
         parent::Create();
         $this->RegisterPropertyString('AirPlayPython', '');
+        foreach (['MusicServerList', 'MusicPlayerList'] as $property) {
+            $this->RegisterPropertyString($property, '[]');
+            $this->RegisterAttributeString('Applied' . $property, '');
+        }
         foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SonosSatellites'] as $attribute) {
             $this->RegisterAttributeString($attribute, '{}');
         }
@@ -40,6 +44,34 @@ class SymconMusikzentrale extends IPSModule
             (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1) : 0);
         $this->SetTimerInterval('MusicStatus', $primary ? 1000 : 0);
         $this->SetTimerInterval('SpeechTargetsSync', $primary ? 15000 : 0);
+        $sources = $this->ApplyMusicActivation('MusicServerList', 'Sources', 'enabled');
+        $players = $this->ApplyMusicActivation('MusicPlayerList', 'Players', 'allowed');
+        if ($sources || $players) {
+            $this->PublishMusicConfiguration();
+            $this->RefreshMusicLists();
+        }
+    }
+
+    private function ApplyMusicActivation(string $property, string $attribute, string $key): bool
+    {
+        $submitted = $this->ReadPropertyString($property);
+        $hash = hash('sha256', $submitted);
+        if ($this->ReadAttributeString('Applied' . $property) === $hash) return false;
+        $rows = json_decode($submitted, true);
+        if (!is_array($rows)) return false;
+        $records = $this->Attribute($attribute);
+        $edited = false;
+        foreach ($rows as $row) {
+            $id = $row['Ident'] ?? null;
+            $enabled = $row['Enabled'] ?? null;
+            $original = $row['WasEnabled'] ?? null;
+            if (!is_string($id) || !is_bool($enabled) || !is_bool($original) || $enabled === $original) continue;
+            $edited = true;
+            if (isset($records[$id])) $records[$id][$key] = $enabled;
+        }
+        if ($edited) $this->Store($attribute, $records);
+        $this->WriteAttributeString('Applied' . $property, $hash);
+        return $edited;
     }
 
     private function Primary(): bool
@@ -308,7 +340,7 @@ class SymconMusikzentrale extends IPSModule
         $this->PublishMusicConfiguration();
     }
 
-    public function DeleteMusicServer(string $id): string
+    public function DeleteMusicServer(string $id, string $activation = ''): string
     {
         $sources = $this->Attribute('Sources');
         if (!isset($sources[$id])) return 'Bitte einen eingerichteten Musikserver wählen.';
@@ -317,7 +349,7 @@ class SymconMusikzentrale extends IPSModule
         $this->Store('Sources', $sources);
         $this->Store('Players', $players);
         $this->PublishMusicConfiguration();
-        $this->RefreshMusicLists();
+        $this->RefreshMusicLists($activation);
         return 'Musikserver und seine zugehörigen Player entfernt.';
     }
 
@@ -334,7 +366,7 @@ class SymconMusikzentrale extends IPSModule
         }
     }
 
-    public function AddPlayer(string $address): string
+    public function AddPlayer(string $address, string $activation = ''): string
     {
         try {
             $api = new MusicPlayers($this->Network());
@@ -347,7 +379,7 @@ class SymconMusikzentrale extends IPSModule
         } catch (RuntimeException $error) {
             return $error->getMessage();
         } finally {
-            $this->RefreshMusicLists();
+            $this->RefreshMusicLists($activation);
         }
     }
 
@@ -374,8 +406,8 @@ class SymconMusikzentrale extends IPSModule
     private function ServerListValues(): array
     {
         return array_values(array_map(static fn (array $server): array => [
-            'Ident' => $server['id'], 'Active' => $server['enabled'],
-            'Enabled' => $server['enabled'] ? '☑' : '☐', 'Name' => $server['name'],
+            'Ident' => $server['id'], 'WasEnabled' => $server['enabled'],
+            'Enabled' => $server['enabled'], 'Name' => $server['name'],
             'Provider' => $server['provider'] === 'plex' ? 'Plex' : 'LMS', 'Address' => $server['url'],
             'Connection' => $server['saved'] ? 'Eingerichtet' : 'Einrichtung erforderlich',
             'deletable' => $server['saved'],
@@ -385,25 +417,51 @@ class SymconMusikzentrale extends IPSModule
     private function PlayerListValues(): array
     {
         return array_values(array_map(static fn (array $player): array => [
-            'Ident' => $player['id'], 'Active' => $player['allowed'],
-            'Enabled' => $player['allowed'] ? '☑' : '☐', 'Name' => $player['name'],
+            'Ident' => $player['id'], 'WasEnabled' => $player['allowed'],
+            'Enabled' => $player['allowed'], 'Name' => $player['name'],
             'Provider' => ['sonos' => 'Sonos', 'bose' => 'Bose', 'lms' => 'LMS', 'airplay' => 'AirPlay'][$player['provider']],
             'Model' => ($player['model'] ?? '') ?: '—',
             'Address' => in_array($player['provider'], ['lms', 'airplay'], true) ? $player['url'] : parse_url($player['url'], PHP_URL_HOST),
         ], $this->Players()));
     }
 
-    private function RefreshMusicLists(): void
+    private function RefreshMusicLists(string $activation = ''): void
     {
-        $this->UpdateFormField('MusicServerList', 'values', json_encode($this->ServerListValues(), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
-        $this->UpdateFormField('MusicPlayerList', 'values', json_encode($this->PlayerListValues(), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+        $pending = json_decode($activation, true) ?? [];
+        foreach (['MusicServerList' => $this->ServerListValues(), 'MusicPlayerList' => $this->PlayerListValues()] as $name => $rows) {
+            foreach ($rows as &$row) {
+                if (is_bool($pending[$name][$row['Ident']] ?? null)) $row['Enabled'] = $pending[$name][$row['Ident']];
+            }
+            unset($row);
+            $this->UpdateFormField($name, 'values', json_encode($rows, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+        }
     }
 
     public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
-        $form['actions'][1]['items'][0]['values'] = $this->ServerListValues();
-        $form['actions'][2]['items'][0]['values'] = $this->PlayerListValues();
+        $form['elements'][0]['items'][0]['values'] = $this->ServerListValues();
+        $form['elements'][1]['items'][0]['values'] = $this->PlayerListValues();
+        $captureActivation = <<<'PHP'
+            $draft = [];
+            foreach (['MusicServerList' => $MusicServerList ?? [], 'MusicPlayerList' => $MusicPlayerList ?? []] as $name => $rows) {
+                foreach ($rows as $row) {
+                    if (!empty($row['Ident']) && isset($row['Enabled'], $row['WasEnabled']) &&
+                        $row['Enabled'] !== $row['WasEnabled']) {
+                        $draft[$name][$row['Ident']] = (bool) $row['Enabled'];
+                    }
+                }
+            }
+            $activation = json_encode($draft);
+            PHP;
+        foreach ($form['elements'] as &$panel) {
+            $list = &$panel['items'][0];
+            foreach (['onEdit', 'onAdd', 'onDelete'] as $event) {
+                if (isset($list[$event])) $list[$event] = $captureActivation . "\n" . $list[$event];
+            }
+            unset($list);
+        }
+        unset($panel);
         if (!$this->Primary()) {
             array_unshift($form['actions'], ['type' => 'Label', 'caption' => 'Die erste Musikzentrale stellt die Kachel bereit.']);
         }
@@ -421,8 +479,6 @@ class SymconMusikzentrale extends IPSModule
         ] : ['type' => 'Label', 'caption' => $lms ? 'LMS' : 'Plex'];
         return json_encode([
             $form,
-            ...($server !== [] ? [['type' => 'CheckBox', 'name' => 'EditServerEnabled',
-                'caption' => 'Aktiv', 'value' => !$server['saved'] || $server['enabled']]] : []),
             ['type' => 'ValidationTextBox', 'name' => 'EditServerName', 'caption' => 'Name', 'value' => $server['name'] ?? ''],
             ['type' => 'ValidationTextBox', 'name' => 'EditServerAddress', 'caption' => 'Lokale Serveradresse mit Port', 'value' => $server['url'] ?? ''],
             ['type' => 'PasswordTextBox', 'name' => 'EditPlexToken', 'caption' => 'Plex-Token', 'visible' => !$lms, 'value' => ''],
@@ -444,7 +500,7 @@ class SymconMusikzentrale extends IPSModule
         return $values;
     }
 
-    public function AddServerRow(string $provider, string $json): string
+    public function AddServerRow(string $provider, string $json, string $activation = ''): string
     {
         try {
             [$address, $name, $token, $user, $password] = $this->ServerEditValues($json);
@@ -453,11 +509,11 @@ class SymconMusikzentrale extends IPSModule
         } catch (RuntimeException $error) {
             return $error->getMessage();
         } finally {
-            $this->RefreshMusicLists();
+            $this->RefreshMusicLists($activation);
         }
     }
 
-    public function EditServerRow(string $id, bool $enabled, string $json = '[null,"","","",""]'): string
+    public function EditServerRow(string $id, bool $enabled, string $json, string $activation = ''): string
     {
         try {
             $server = $this->MusicServerRows()[$id] ?? null;
@@ -472,7 +528,8 @@ class SymconMusikzentrale extends IPSModule
                 return '';
             }
             if ($address !== null) {
-                $this->StoreMusicServer($server['provider'], $address, $name, $token, $user, $password, $id, $enabled);
+                $this->StoreMusicServer($server['provider'], $address, $name, $token, $user, $password, $id,
+                    $server['saved'] ? $enabled : true);
                 return 'Musikserver gespeichert und Verbindung geprüft.';
             }
             if (!$server['saved'] && $enabled) return 'Bitte zuerst den Zugang in dieser Zeile einrichten.';
@@ -481,7 +538,7 @@ class SymconMusikzentrale extends IPSModule
         } catch (RuntimeException $error) {
             return $error->getMessage();
         } finally {
-            $this->RefreshMusicLists();
+            $this->RefreshMusicLists($activation);
         }
     }
 
@@ -494,7 +551,6 @@ class SymconMusikzentrale extends IPSModule
         if ($player !== null) {
             $address['value'] = parse_url($player['url'], PHP_URL_HOST);
             $form = [
-                ['type' => 'CheckBox', 'name' => 'EditPlayerEnabled', 'caption' => 'Aktiv', 'value' => $player['allowed']],
                 ['type' => 'ValidationTextBox', 'name' => 'EditPlayerName', 'caption' => 'Name', 'value' => $player['name']],
                 match ($player['provider']) {
                     'lms' => ['type' => 'Label', 'caption' => 'LMS-Server · ' . $player['url']],
@@ -506,7 +562,7 @@ class SymconMusikzentrale extends IPSModule
         return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
-    public function EditPlayerRow(string $id, bool $enabled, string $json = '[null,null]'): string
+    public function EditPlayerRow(string $id, bool $enabled, string $json, string $activation = ''): string
     {
         try {
             $targets = $this->Attribute('Players');
@@ -545,7 +601,7 @@ class SymconMusikzentrale extends IPSModule
         } catch (RuntimeException $error) {
             return $error->getMessage();
         } finally {
-            $this->RefreshMusicLists();
+            $this->RefreshMusicLists($activation);
         }
     }
 

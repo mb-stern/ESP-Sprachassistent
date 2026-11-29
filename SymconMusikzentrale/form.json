@@ -1,43 +1,48 @@
 {
-  "elements": [],
-  "actions": [
-    {"type":"Button","caption":"Im lokalen Netz suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"},
+  "elements": [
     {"type":"ExpansionPanel","caption":"Musikserver","items":[
-      {"type":"List","name":"MusicServerList","caption":"","rowCount":5,"add":true,"delete":true,
+      {"type":"List","name":"MusicServerList","caption":"","rowCount":5,"add":true,"delete":true,"loadValuesFromConfiguration":false,
         "columns":[
-          {"name":"Ident","caption":"","width":"0px","visible":false,"add":""},
-          {"name":"Active","caption":"","width":"0px","visible":false,"add":false},
-          {"name":"Enabled","caption":"Aktiv","width":"65px","align":"center","add":"",
-            "confirm":"Freigabe für diesen Musikserver ändern?",
-            "onClick":"echo MUSIKZENTRALE_EditServerRow($id, (string) $MusicServerList['Ident'], !$MusicServerList['Active']);"},
+          {"name":"Ident","caption":"","width":"0px","visible":false,"add":"","save":true},
+          {"name":"WasEnabled","caption":"","width":"0px","visible":false,"add":true,"save":true},
+          {"name":"Enabled","caption":"Aktiv","width":"65px","align":"center","add":true,"edit":{"type":"CheckBox"}},
           {"name":"Name","caption":"Name","width":"auto","add":""},
           {"name":"Provider","caption":"Typ","width":"75px","add":""},
           {"name":"Address","caption":"Adresse","width":"220px","add":""},
-          {"name":"Connection","caption":"Zugang","width":"145px","add":""}
+          {"name":"Connection","caption":"Zugang","width":"145px","add":""},
+          {"name":"EditServerProvider","caption":"","width":"0px","visible":false,"add":"lms","save":false},
+          {"name":"EditServerAddress","caption":"","width":"0px","visible":false,"add":"","save":false},
+          {"name":"EditServerName","caption":"","width":"0px","visible":false,"add":"","save":false},
+          {"name":"EditPlexToken","caption":"","width":"0px","visible":false,"add":"","save":false},
+          {"name":"EditLmsUser","caption":"","width":"0px","visible":false,"add":"","save":false},
+          {"name":"EditLmsPassword","caption":"","width":"0px","visible":false,"add":"","save":false}
         ],
         "values":[],
         "form":"return json_decode(MUSIKZENTRALE_ServerRowForm($id, (string) ($MusicServerList['Ident'] ?? '')), true);",
-        "onEdit":"if (isset($MusicServerList['EditServerEnabled'])) echo MUSIKZENTRALE_EditServerRow($id, (string) $MusicServerList['Ident'], (bool) $MusicServerList['EditServerEnabled'], json_encode([$MusicServerList['EditServerAddress'] ?? null, $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']));",
-        "onAdd":"echo MUSIKZENTRALE_AddServerRow($id, (string) ($MusicServerList['EditServerProvider'] ?? 'lms'), json_encode([$MusicServerList['EditServerAddress'] ?? '', $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']));",
-        "onDelete":"echo MUSIKZENTRALE_DeleteMusicServer($id, (string) $MusicServerList['Ident']);"}
+        "onEdit":"if (isset($MusicServerList['EditServerAddress'])) echo MUSIKZENTRALE_EditServerRow($id, (string) $MusicServerList['Ident'], (bool) $MusicServerList['WasEnabled'], json_encode([$MusicServerList['EditServerAddress'], $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']), $activation);",
+        "onAdd":"echo MUSIKZENTRALE_AddServerRow($id, (string) ($MusicServerList['EditServerProvider'] ?? 'lms'), json_encode([$MusicServerList['EditServerAddress'] ?? '', $MusicServerList['EditServerName'] ?? '', $MusicServerList['EditPlexToken'] ?? '', $MusicServerList['EditLmsUser'] ?? '', $MusicServerList['EditLmsPassword'] ?? '']), $activation);",
+        "onDelete":"echo MUSIKZENTRALE_DeleteMusicServer($id, (string) $MusicServerList['Ident'], $activation);"}
     ]},
     {"type":"ExpansionPanel","caption":"Player","items":[
-      {"type":"List","name":"MusicPlayerList","caption":"","rowCount":6,"add":true,
+      {"type":"List","name":"MusicPlayerList","caption":"","rowCount":6,"add":true,"loadValuesFromConfiguration":false,
         "columns":[
-          {"name":"Ident","caption":"","width":"0px","visible":false,"add":""},
-          {"name":"Active","caption":"","width":"0px","visible":false,"add":false},
-          {"name":"Enabled","caption":"Aktiv","width":"65px","align":"center","add":"",
-            "confirm":"Freigabe für diesen Player ändern?",
-            "onClick":"echo MUSIKZENTRALE_EditPlayerRow($id, (string) $MusicPlayerList['Ident'], !$MusicPlayerList['Active']);"},
+          {"name":"Ident","caption":"","width":"0px","visible":false,"add":"","save":true},
+          {"name":"WasEnabled","caption":"","width":"0px","visible":false,"add":true,"save":true},
+          {"name":"Enabled","caption":"Aktiv","width":"65px","align":"center","add":true,"edit":{"type":"CheckBox"}},
           {"name":"Name","caption":"Name","width":"auto","add":""},
           {"name":"Provider","caption":"System","width":"75px","add":""},
           {"name":"Model","caption":"Gerätetyp","width":"165px","add":""},
-          {"name":"Address","caption":"Adresse / LMS-Server","width":"220px","add":""}
+          {"name":"Address","caption":"Adresse / LMS-Server","width":"220px","add":""},
+          {"name":"EditPlayerName","caption":"","width":"0px","visible":false,"add":"","save":false},
+          {"name":"EditPlayerAddress","caption":"","width":"0px","visible":false,"add":"","save":false}
         ],
         "values":[],
         "form":"return json_decode(MUSIKZENTRALE_PlayerRowForm($id, (string) ($MusicPlayerList['Ident'] ?? '')), true);",
-        "onEdit":"if (isset($MusicPlayerList['EditPlayerEnabled'])) echo MUSIKZENTRALE_EditPlayerRow($id, (string) $MusicPlayerList['Ident'], (bool) $MusicPlayerList['EditPlayerEnabled'], json_encode([$MusicPlayerList['EditPlayerName'] ?? null, $MusicPlayerList['EditPlayerAddress'] ?? null]));",
-        "onAdd":"echo MUSIKZENTRALE_AddPlayer($id, (string) ($MusicPlayerList['EditPlayerAddress'] ?? ''));"}
+        "onEdit":"if (isset($MusicPlayerList['EditPlayerName'])) echo MUSIKZENTRALE_EditPlayerRow($id, (string) $MusicPlayerList['Ident'], (bool) $MusicPlayerList['WasEnabled'], json_encode([$MusicPlayerList['EditPlayerName'], $MusicPlayerList['EditPlayerAddress'] ?? null]), $activation);",
+        "onAdd":"echo MUSIKZENTRALE_AddPlayer($id, (string) ($MusicPlayerList['EditPlayerAddress'] ?? ''), $activation);"}
     ]}
+  ],
+  "actions": [
+    {"type":"Button","caption":"Im lokalen Netz suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"}
   ]
 }
