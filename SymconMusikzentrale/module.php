@@ -29,6 +29,7 @@ class SymconMusikzentrale extends IPSModule
         }
         $this->RegisterTimer('MusicStatus', 0, 'MUSIKZENTRALE_UpdatePlayback($_IPS["TARGET"]);');
         $this->RegisterTimer('SpeechTargetsSync', 0, 'MUSIKZENTRALE_SyncSpeechTargets($_IPS["TARGET"]);');
+        $this->RegisterTimer('AirPlayStart', 0, 'MUSIKZENTRALE_StartPendingAirPlay($_IPS["TARGET"]);');
     }
 
     public function ApplyChanges()
@@ -76,6 +77,12 @@ class SymconMusikzentrale extends IPSModule
     {
         return (new MusicAirPlay($this->Network(), $this->InstanceID,
             trim($this->ReadPropertyString('AirPlayPython'))))->call($action, $data);
+    }
+
+    protected function PrepareAirPlay(bool $retry): bool
+    {
+        return (new MusicAirPlay($this->Network(), $this->InstanceID,
+            trim($this->ReadPropertyString('AirPlayPython'))))->prepare($retry);
     }
 
     private function AirPlayTarget(array $target, string $action, array $data = []): array
@@ -209,8 +216,14 @@ class SymconMusikzentrale extends IPSModule
             $this->SonosGroups($players);
             $this->PublishMusicConfiguration();
             $this->ReloadForm();
-            return sprintf('%d Musikserver und %d AirPlay-Empfänger gefunden. %d Player in der Liste.',
+            $summary = sprintf('%d Musikserver und %d AirPlay-Empfänger gefunden. %d Player in der Liste.',
                 count($sources), count($airPlay), count($this->Players()));
+            if ($airPlay === []) return $summary;
+            try {
+                return $this->PrepareAirPlay(true) ? $summary : $summary . ' AirPlay wird eingerichtet.';
+            } catch (RuntimeException $error) {
+                return $summary . ' ' . $error->getMessage();
+            }
         } catch (RuntimeException $error) {
             return $error->getMessage();
         }
@@ -686,7 +699,7 @@ class SymconMusikzentrale extends IPSModule
                 }
             }
             $status = $target['provider'] === 'airplay'
-                ? $this->AirPlayTarget($target, 'status') + ['transport_commands' => ['start', 'stop', 'previous', 'next']]
+                ? $this->AirPlayStatus($target)
                 : $api->status($target, $this->Server($target), $reader);
             if ($target['provider'] === 'sonos') {
                 $status['state'] = $this->SonosPlaybackState($coordinator, $status['state']);
@@ -1074,6 +1087,18 @@ class SymconMusikzentrale extends IPSModule
             throw new RuntimeException('Für geschützte LMS-Dateien bitte einen Player dieses LMS auswählen.');
         }
         $id = self::Text($input['id'] ?? null);
+        if ($master['provider'] === 'airplay') {
+            $this->StoreBuffer('AirPlayStartError', []);
+            if (!$this->PrepareAirPlay(true)) {
+                $request = ['source_id' => $source['id'], 'kind' => $kind, 'id' => $id, 'target_ids' => $targetIds,
+                    'shuffle' => ($input['shuffle'] ?? false) === true];
+                $this->StoreBuffer('PendingAirPlay', ['request' => $request, 'until' => time() + MusicAirPlay::SETUP_SECONDS]);
+                $this->SetTimerInterval('AirPlayStart', 1000);
+                $this->ReadPlayer($master, $targets);
+                $this->PublishPlayback($targets);
+                return ['target_id' => $master['id']];
+            }
+        }
         $items = $catalog->playbackItems($source, $kind, $id, ($input['shuffle'] ?? false) === true);
         if ($master['provider'] === 'bose' && array_filter($items, static fn ($i) => !str_starts_with($i['url'], 'http://'))) {
             throw new RuntimeException('Diese Bose-Schnittstelle benötigt eine direkte HTTP-Quelle.');
@@ -1084,12 +1109,69 @@ class SymconMusikzentrale extends IPSModule
         } else {
             $master = $this->PlayExistingOutputs($outputs, $targetIds, $targets, $source, $items, $api);
         }
+        $this->CancelPendingAirPlay();
         if ($kind === 'station') $this->Store('LastRadio', ['id' => $id, 'kind' => $kind, 'source_id' => $source['id'], 'target_ids' => $targetIds]);
         $selection = $this->Attribute('Selection');
         $selection['targets'] = $targetIds;
         $this->Store('Selection', $selection);
         $this->QueuePlaybackRefresh($master['id']);
         return ['target_id' => $master['id']];
+    }
+
+    private function AirPlayStatus(array $target): array
+    {
+        $pending = $this->BufferArray('PendingAirPlay');
+        if (($pending['request']['target_ids'][0] ?? '') === $target['id']) {
+            return ['state' => 'buffering', 'title' => 'AirPlay wird eingerichtet', 'transport_commands' => ['stop']];
+        }
+        $failure = $this->BufferArray('AirPlayStartError');
+        if (($failure['target'] ?? '') === $target['id'] && ($failure['until'] ?? 0) > time()) {
+            return ['state' => 'error', 'playback_error' => $failure['message'], 'transport_commands' => []];
+        }
+        return $this->AirPlayTarget($target, 'status') + ['transport_commands' => ['start', 'stop', 'previous', 'next']];
+    }
+
+    private function CancelPendingAirPlay(): void
+    {
+        if ($this->BufferArray('PendingAirPlay') === []) return;
+        $this->StoreBuffer('PendingAirPlay', []);
+        $this->SetTimerInterval('AirPlayStart', 0);
+    }
+
+    public function StartPendingAirPlay(): void
+    {
+        if (IPS_GetKernelRunlevel() !== KR_READY || !$this->Primary()) {
+            $this->CancelPendingAirPlay();
+            return;
+        }
+        $pending = $this->BufferArray('PendingAirPlay');
+        if ($pending === []) {
+            $this->SetTimerInterval('AirPlayStart', 0);
+            return;
+        }
+        $request = $pending['request'];
+        $id = $request['target_ids'][0];
+        $targets = $this->Players();
+        $guard = 'SymconMusicAirPlayStart' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($guard, 0)) return;
+        try {
+            if ($pending['until'] < time()) throw new RuntimeException('Die AirPlay-Einrichtung hat zu lange gedauert.');
+            $target = $this->Player($targets, $id);
+            if (!$this->PrepareAirPlay(false)) return;
+            if ($this->BufferArray('PendingAirPlay') !== $pending) return;
+            $this->CancelPendingAirPlay();
+            $network = $this->Network();
+            $this->PlaySelection($request, $this->Sources(), $targets, new MusicCatalog($network), new MusicPlayers($network));
+        } catch (RuntimeException $error) {
+            $current = $this->BufferArray('PendingAirPlay');
+            if ($current !== [] && $current !== $pending) return;
+            $this->CancelPendingAirPlay();
+            $this->StoreBuffer('AirPlayStartError', ['target' => $id, 'message' => $error->getMessage(), 'until' => time() + 45]);
+        } finally {
+            IPS_SemaphoreLeave($guard);
+        }
+        if (isset($target)) $this->ReadPlayer($target, $targets);
+        $this->PublishPlayback($targets);
     }
 
     private function PlayExistingOutputs(array $outputs, array $targetIds, array $targets, array $source, array $items, MusicPlayers $api): array
@@ -1363,7 +1445,13 @@ class SymconMusikzentrale extends IPSModule
                 }
                 $skip = in_array($command, ['next', 'previous'], true);
                 if ($target['provider'] === 'airplay') {
-                    $this->AirPlayTarget($target, $command);
+                    $pending = $this->BufferArray('PendingAirPlay');
+                    if (($pending['request']['target_ids'][0] ?? '') === $id) {
+                        if ($command !== 'stop') throw new RuntimeException('AirPlay wird eingerichtet.');
+                        $this->CancelPendingAirPlay();
+                    } else {
+                        $this->AirPlayTarget($target, $command);
+                    }
                 } elseif ($target['provider'] !== 'bose' || !$skip ||
                     !$this->SkipBose($target['id'], $command === 'next' ? 1 : -1)) {
                     $api->transport($coordinator, $this->Server($coordinator), $command);

@@ -51,7 +51,9 @@ Jeder gekoppelte ESP stellt automatisch eine eigene Gerätekachel bereit. In der
 
 **Im lokalen Netz suchen** erkennt AirPlay-Audioempfänger per Bonjour. Gefundene Geräte werden in der Playerliste aktiviert und erscheinen in der Musikkachel unter **Ausgabe → AirPlay**. Bereits gespeicherte Namen und Freigaben werden beim erneuten Suchen übernommen. Die Audio-URLs kommen aus den bereits eingerichteten Musikquellen.
 
-Für die Wiedergabe startet die Musikzentrale ihren AirPlay-Sender auf dem Symcon-Server. Sie findet Python im Suchpfad des Symcon-Dienstes oder in der virtuellen Umgebung `data/airplay-python` im Symcon-Verzeichnis. In der gefundenen Umgebung müssen die Pakete aus `SymconMusikzentrale/airplay-requirements.txt` installiert sein (`python -m pip install -r airplay-requirements.txt`).
+Auf Windows x64 richtet die Musikzentrale den AirPlay-Sender bei der ersten LAN-Suche mit AirPlay-Treffern im Hintergrund ein. Dazu lädt sie die Python-Laufzeit von python.org und die benötigten Pakete von PyPI und prüft die hinterlegten SHA-256-Prüfsummen. Die Dateien liegen im Symcon-Datenverzeichnis. Ein während der Einrichtung gewählter Titel startet automatisch, sobald der Sender bereit ist. Der erste Download benötigt Internetzugang.
+
+Auf anderen Plattformen nutzt die Musikzentrale eine vorhandene Python-Umgebung mit den Paketen aus `SymconMusikzentrale/airplay-requirements.txt`. Sie sucht im Suchpfad des Symcon-Dienstes und in `data/airplay-python` im Symcon-Verzeichnis.
 
 Pro Wiedergabe lässt sich ein AirPlay-Empfänger wählen. Die Kachel bietet Start, Stopp, Titelwechsel und Lautstärke für die von der Musikzentrale gestartete Wiedergabe. Manche Empfänger verlangen vor der ersten Wiedergabe eine Kopplung. Der erste Live-Test verwendete einen LMS-MP3-Titel auf Sonos Büro.
 
