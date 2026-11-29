@@ -88,15 +88,16 @@
   .room-volume input { grid-column: 1 / -1; margin: 0; padding: 0; accent-color: var(--tile-accent); }
   .result {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) var(--result-action-width, 5.8rem);
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: .5rem;
-    padding: .3rem 0;
+    padding: .3rem .45rem;
   }
-  .result input { accent-color: var(--tile-accent); }
-  .result-can-shuffle { --result-action-width: 8.5rem; }
-  .result-choice { display: grid; place-items: center; cursor: pointer; }
-  .result-title { font-weight: 600; }
+  .result.is-selected {
+    background: color-mix(in srgb, var(--tile-accent) 15%, var(--tile-surface));
+    box-shadow: inset .18rem 0 var(--tile-accent);
+  }
+  .result-title { font-weight: 600; overflow-wrap: anywhere; }
   button.result-title {
     padding: 0;
     border: 0;
@@ -107,21 +108,23 @@
   .result small:empty { display: none; }
   .result-group h4 { margin: .6rem 0 .15rem; }
   .result-group > button { margin-top: .35rem; }
-  #resultActions {
-    flex-wrap: nowrap;
-    gap: .3rem;
-    margin: 0;
+  .result-actions { display: flex; align-items: center; gap: .45rem; }
+  .result-source {
+    display: grid; place-items: center;
+    width: 1.25rem; height: 1.25rem;
+    border: 1px solid var(--tile-border); border-radius: .25rem;
+    font-size: .7rem; font-weight: 700;
   }
+  .result-play { min-width: 5.5rem; }
   .result-play-icon { display: none; }
   @media (max-width: 600px) {
-    .result { --result-action-width: 3rem; }
-    .result-can-shuffle { --result-action-width: 6.3rem; }
+    .result-play { min-width: 3rem; }
     .result-play-text { display: none; }
     .result-play-icon { display: inline; }
   }
   @media (pointer: coarse) {
-    button, .result-choice { min-height: 48px; touch-action: manipulation; }
-    .result-choice, #resultActions button, #closePlaybackDetail { min-width: 48px; }
+    button { min-height: 48px; touch-action: manipulation; }
+    .result-play, #closePlaybackDetail { min-width: 48px; }
   }
   #notice { min-height: 1.25em; margin: .4rem 0; }
   #notice:empty { display: none; }
@@ -159,10 +162,6 @@
     <section id="resultsPanel" hidden aria-label="Suchergebnisse">
       <div class="row" id="navigation"></div>
       <div id="results"></div>
-      <div class="row" id="resultActions" role="group" aria-label="Wiedergabe der Auswahl" hidden>
-        <button type="button" id="playResult" aria-label="Auswahl abspielen" title="Auswahl abspielen" disabled><span class="result-play-text">Abspielen</span><span class="result-play-icon" aria-hidden="true">▶</span></button>
-        <button type="button" id="shuffleResult" aria-label="Auswahl zufällig abspielen" title="Auswahl zufällig abspielen" disabled>🔀</button>
-      </div>
     </section>
     </div>
   </div>
@@ -179,6 +178,7 @@
 'use strict';
 const el = id => document.getElementById(id);
 const resultKinds = [['album', 'Alben'], ['artist', 'Interpreten'], ['track', 'Titel'], ['station', 'Radiosender']];
+const resultSources = new Map([['plex', ['P', 'Plex']], ['lms', ['L', 'LMS']], ['radio', ['R', 'Radio Browser']]]);
 const session = Math.random().toString(36).slice(2);
 let sequence = 0, busy = false, state = null, views = [], sourceBase = [];
 const pending = new Map();
@@ -191,7 +191,6 @@ let lastPlaybackPush = 0, retryConnectionAt = 0;
 const musicPointers = new Set();
 let touchDeadline = 0, touchRelease = 0, pointerReleaseDelay = 0, waitingState = null;
 let playbackDetail = null;
-let selectedResult = null;
 const outputLabels = {playing: 'Spielt', buffering: 'Lädt', paused: 'Pausiert',
     stopped: 'Gestoppt', unavailable: 'Nicht erreichbar', error: 'Wiedergabefehler'};
 
@@ -917,44 +916,56 @@ function canBrowse(item) {
     return item.kind === 'artist' || item.kind === 'album';
 }
 
-function appendResults(list, items) {
+function appendResults(list, items, view) {
     for (const item of items) {
         const browsable = canBrowse(item);
         const row = document.createElement('li');
         row.className = 'result';
-        row.classList.toggle('result-can-shuffle', browsable);
-        const pick = document.createElement('label');
-        pick.className = 'result-choice';
-        const slot = document.createElement('div');
-        const choice = document.createElement('input');
-        choice.type = 'radio';
-        choice.id = 'result-' + item.kind + '-' + list.children.length;
-        choice.name = 'musicResult';
-        choice.setAttribute('aria-label', item.title + ' auswählen');
-        choice.addEventListener('change', () => {
-            selectedResult = item;
-            const actions = el('resultActions');
-            slot.append(actions);
-            actions.hidden = false;
-            el('playResult').disabled = false;
-            el('shuffleResult').disabled = !browsable;
-            el('shuffleResult').hidden = !browsable;
+        row.classList.toggle('is-selected', view.selected === item);
+        row.addEventListener('click', () => {
+            if (view.selected === item) return;
+            el('results').querySelector('.is-selected')?.classList.remove('is-selected');
+            view.selected = item;
+            row.classList.add('is-selected');
         });
 
         const details = document.createElement('div');
         const title = browsable
             ? button(item.title, () => run(() => loadViews([...views, browse(item)])))
-            : document.createElement('label');
-        if (!browsable) {
-            title.htmlFor = choice.id;
-            title.textContent = item.title;
-        }
+            : document.createElement('span');
+        if (!browsable) title.textContent = item.title;
         title.className = 'result-title';
         const info = document.createElement('small');
-        info.textContent = [item.artist, item.album, item.source_name].filter(value => value && value !== item.title).join(' · ');
+        info.textContent = [item.artist, item.album].filter(value => value && value !== item.title).join(' · ');
         details.append(title, info);
-        pick.append(choice);
-        row.append(pick, details, slot);
+        const actions = document.createElement('div');
+        actions.className = 'result-actions';
+        const source = state.sources.find(entry => entry.id === item.source_id);
+        const symbol = resultSources.get(source?.provider);
+        if (symbol) {
+            const [glyph, provider] = symbol;
+            const label = source.name && source.name !== provider ? provider + ' · ' + source.name : provider;
+            const badge = document.createElement('span');
+            badge.className = 'result-source';
+            badge.textContent = glyph;
+            badge.title = label;
+            badge.setAttribute('role', 'img');
+            badge.setAttribute('aria-label', 'Quelle: ' + label);
+            actions.append(badge);
+        }
+        const playButton = button('', event => play(item, false, event.currentTarget));
+        playButton.className = 'result-play';
+        playButton.setAttribute('aria-label', item.title + ' abspielen');
+        const playText = document.createElement('span');
+        playText.className = 'result-play-text';
+        playText.textContent = 'Abspielen';
+        const playIcon = document.createElement('span');
+        playIcon.className = 'result-play-icon';
+        playIcon.textContent = '▶';
+        playIcon.setAttribute('aria-hidden', 'true');
+        playButton.append(playText, playIcon);
+        actions.append(playButton);
+        row.append(details, actions);
         list.append(row);
     }
 }
@@ -990,12 +1001,6 @@ function renderResults(view) {
     const page = view.page;
     const overview = view.action === 'search' && view.kind === 'all';
     const focusedKind = view.action === 'browse' ? (view.kind === 'artist' ? 'album' : 'track') : view.kind;
-    selectedResult = null;
-    const actions = el('resultActions');
-    actions.hidden = true;
-    el('resultsPanel').append(actions);
-    el('playResult').disabled = true;
-    el('shuffleResult').disabled = true;
     const results = el('results');
     results.replaceChildren();
     for (const [kind, label] of resultKinds) {
@@ -1005,7 +1010,7 @@ function renderResults(view) {
         const heading = document.createElement('h4');
         heading.textContent = label;
         const list = document.createElement('ul');
-        appendResults(list, page.results.filter(item => item.kind === kind));
+        appendResults(list, page.results.filter(item => item.kind === kind), view);
         const more = button('Mehr anzeigen', () => run(async () => {
             if (overview) {
                 await loadViews([...views, {action: 'search', query: view.query, kind, source_ids: view.source_ids}]);
@@ -1022,7 +1027,7 @@ function renderResults(view) {
                 return true;
             });
             view.page = {...next, results: [...view.page.results, ...added]};
-            appendResults(list, added);
+            appendResults(list, added, view);
             more.hidden = !morePagesAvailable(view.page);
             resultNotice(view.page, view.page.results.length > 0);
         }));
@@ -1083,12 +1088,6 @@ el('search').addEventListener('submit', event => {
         const kind = state.source_ids.length === 1 && state.source_ids[0] === 'radio' ? 'station' : el('kind').value;
         await loadViews([{action: 'search', query: el('query').value.trim(), kind, source_ids: state.source_ids}]);
     });
-});
-el('playResult').addEventListener('click', event => {
-    if (selectedResult) play(selectedResult, false, event.currentTarget);
-});
-el('shuffleResult').addEventListener('click', event => {
-    if (selectedResult && canBrowse(selectedResult)) play(selectedResult, true, event.currentTarget);
 });
 el('retry').addEventListener('click', () => run(() => connect()));
 el('closePlaybackDetail').addEventListener('click', closePlaybackDetail);

@@ -22,7 +22,7 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.38 aktualisieren.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.39 aktualisieren.
 
 In der **Gerätekonfiguration** eines gekoppelten ESP unter **Einstellungen von ESP übernehmen** einen anderen ESP auswählen. Die Übernahme kopiert gemeinsame Einstellungen wie Stimme, Zeitzone, Mikrofon und Weckwort. Gerätename, Raum, Sprachausgabe und Zugangsdaten stammen weiterhin vom jeweiligen ESP. In der Visualisierung ist die Auswahl für Symcon-Administratoren verfügbar.
 
