@@ -1395,7 +1395,7 @@ class ESPSprachassistent extends IPSModule
         $result = [
             'installed' => (string) ($update['installed_version'] ?? ''),
             'boot_confirmed' => (bool) ($update['boot_confirmed'] ?? true),
-            'busy' => (bool) ($update['busy'] ?? false) || (bool) ($status['active'] ?? false),
+            'busy' => (bool) ($update['busy'] ?? false),
             'auto_install' => (bool) ($update['auto_install'] ?? false),
         ];
         foreach ([false, true] as $test) {

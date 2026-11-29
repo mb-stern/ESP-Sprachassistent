@@ -161,8 +161,7 @@ let historySignature = '';
 let settingsControls = new Map();
 let sourcesSignature = '';
 let deviceState;
-let requestedFirmware = '';
-let updateFeedbackUntil = 0;
+let requestedFirmware = null;
 let managing = false;
 let nextRefresh = 0;
 
@@ -208,20 +207,24 @@ async function request(action, data, feedback) {
         el('summary').textContent = state.summary;
         el('activity').textContent = state.active ? 'Gespräch aktiv' : 'Bereit';
         el('notice').hidden = true;
-        renderSettings(state.settings);
-        renderManagement(state);
-        renderHistory(state.wake_history, state.wake_history_available !== false);
         if (action !== 'state') {
             feedback.textContent = state.message || '';
             feedback.hidden = !state.message;
         }
+        if (requestedFirmware && action === 'firmware' && data.operation === 'install') {
+            requestedFirmware.accepted = true;
+        }
+        resolveFirmwareInstall(state.update);
+        renderSettings(state.settings);
+        renderManagement(state);
+        renderHistory(state.wake_history, state.wake_history_available !== false);
         return state;
     } catch (error) {
         if (action === 'state') {
             el('summary').textContent = (lastFirmware ? 'Firmware ' + lastFirmware + ' · ' : '') + 'Kein aktueller Abgleich mit dem ESP';
             el('activity').textContent = '';
         }
-        if (action !== 'state' || !requestedFirmware || Date.now() >= updateFeedbackUntil) {
+        if (action !== 'state' || !requestedFirmware || Date.now() >= requestedFirmware.deadline) {
             feedback.textContent = error.message;
             feedback.hidden = false;
         }
@@ -303,18 +306,26 @@ function showSetting({input, options, saved}) {
     else input.value = saved;
 }
 
+function resolveFirmwareInstall(update) {
+    if (!requestedFirmware?.accepted) return;
+    const {version, deadline} = requestedFirmware;
+    let message;
+    if (update?.installed && update.boot_confirmed && !update.busy) {
+        message = update.installed === version
+            ? version + ' installiert und Neustart bestätigt.'
+            : version + ' wurde nicht installiert. Auf dem ESP läuft ' + update.installed + '.';
+    } else if (Date.now() >= deadline) {
+        message = 'Der ESP hat den Neustart noch nicht bestätigt. Installierte Version prüfen.';
+    }
+    if (!message) return;
+    requestedFirmware = null;
+    el('update-feedback').textContent = message;
+    el('update-feedback').hidden = false;
+}
+
 function renderManagement(state) {
     const {admin, access, update, diagnostics} = state;
-    if (requestedFirmware && update?.installed === requestedFirmware && update.boot_confirmed) {
-        el('update-feedback').textContent = requestedFirmware + ' installiert und Neustart bestätigt.';
-        el('update-feedback').hidden = false;
-        requestedFirmware = '';
-    } else if (requestedFirmware && Date.now() >= updateFeedbackUntil) {
-        el('update-feedback').textContent = 'Der ESP hat den Neustart noch nicht bestätigt. Installierte Version prüfen.';
-        el('update-feedback').hidden = false;
-        requestedFirmware = '';
-    }
-    const busy = managing || state.active || !!update?.busy || requestedFirmware !== '';
+    const busy = managing || state.active || !!update?.busy || !!requestedFirmware;
     const sources = admin ? (state.settings_sources || []) : [];
     const source = el('settings-source');
     const signature = JSON.stringify(sources);
@@ -411,10 +422,10 @@ for (const [name, test] of [['regular', false], ['test', true]]) {
     el(name + '-install').addEventListener('click', async () => {
         const offer = deviceState?.update?.[name];
         if (!offer?.can_install || !window.confirm('Firmware ' + offer.available + ' installieren? Der ESP startet anschliessend neu.')) return;
-        requestedFirmware = offer.available;
-        updateFeedbackUntil = Date.now() + 240000;
+        requestedFirmware = {version: offer.available, deadline: Date.now() + 240000};
+        nextRefresh = 0;
         if (!await firmware('install', {test, version:offer.available, sha256:offer.sha256})) {
-            requestedFirmware = '';
+            requestedFirmware = null;
             renderManagement(deviceState);
         }
     });
