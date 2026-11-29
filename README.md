@@ -1,4 +1,4 @@
-# Symcon Sprache und Musik
+# Symcon Sprachassistent
 
 Symcon per Sprache über MCP bedienen, lokale Musik aus Plex und LMS abspielen und Webradio über Radio Browser hören. Die Musikzentrale steuert Sonos, LMS und Bose SoundTouch direkt aus Symcon.
 
