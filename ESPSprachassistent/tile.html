@@ -453,8 +453,22 @@ function coverImage(src, label) {
 
 function roomDescription(item) {
     const label = outputLabels[item.state] || 'Status unbekannt';
-    return [(item.stale && item.status_known ? 'Zuletzt: ' : '') + label,
-        item.station, item.title, item.artist, item.album, item.radio_text].filter(Boolean).join(' · ');
+    const metadataKey = value => value.normalize('NFKC').trim().toLocaleLowerCase('de-CH')
+        .replace(/\s*[-–—]\s*/g, ' - ').replace(/\s+/g, ' ');
+    const distinct = new Map();
+    for (const value of [item.station, item.title, item.artist, item.album]) {
+        const text = String(value ?? '').trim();
+        const key = metadataKey(text);
+        if (key && !distinct.has(key)) distinct.set(key, text);
+    }
+    const radioText = String(item.radio_text ?? '').trim();
+    if (radioText) {
+        const key = metadataKey(radioText);
+        const repeatsTrack = item.title && item.artist && [item.title + ' - ' + item.artist, item.artist + ' - ' + item.title]
+            .some(value => metadataKey(value) === key);
+        if (!repeatsTrack && !distinct.has(key)) distinct.set(key, radioText);
+    }
+    return [(item.stale && item.status_known ? 'Zuletzt: ' : '') + label, ...distinct.values()].join(' · ');
 }
 
 function canControl(item) {

@@ -149,7 +149,15 @@ class ESPSprachassistent extends IPSModule
     {
         if ($this->GetBuffer('SpeechOnlyFirmware') !== '1' && $this->MusicTileOwner() === $this->InstanceID)
             return file_get_contents(__DIR__ . '/tile.html');
-        return $this->ShowDeviceTile() ? file_get_contents(__DIR__ . '/device-tile.html') : '';
+        if (!$this->ShowDeviceTile()) return '';
+        $name = htmlspecialchars($this->DeviceTileName(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        return str_replace('[[ESP_DEVICE_NAME]]', $name, file_get_contents(__DIR__ . '/device-tile.html'));
+    }
+
+    private function DeviceTileName(array $status = []): string
+    {
+        return trim((string) ($status['symcon']['device_name'] ?? '')) ?:
+            (trim(IPS_GetName($this->InstanceID)) ?: 'ESP-Lautsprecher');
     }
 
     private function ShowDeviceTile(): bool
@@ -1314,6 +1322,7 @@ class ESPSprachassistent extends IPSModule
             }
         }
         return [
+            'name' => $this->DeviceTileName($status),
             'summary' => $this->DeviceSummary($status),
             'firmware' => $this->GetBuffer('LastFirmwareVersion'),
             'active' => (bool) ($status['active'] ?? false),

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Sprachassistent</title>
+    <title>[[ESP_DEVICE_NAME]]</title>
     <style>
         * { box-sizing: border-box; }
         [hidden] { display: none !important; }
@@ -24,6 +24,7 @@
             background-color: var(--tile-surface);
         }
         main { padding: 1rem; max-width: 52rem; margin: auto; }
+        h1 { margin: 0 0 .45rem; font-size: 1.15rem; overflow-wrap: anywhere; }
         h2 { margin: 0 0 .65rem; font-size: 1rem; }
         header p { margin: .35rem 0; }
         section, details { margin-top: 1rem; border: 1px solid var(--tile-border); border-radius: .45rem; padding: .8rem; }
@@ -64,6 +65,7 @@
 <body>
 <main>
     <header>
+        <h1 id="device-name">[[ESP_DEVICE_NAME]]</h1>
         <p id="summary" role="status">ESP-Status wird geladen …</p>
         <p id="activity"></p>
         <p id="notice" role="status" hidden></p>
@@ -123,6 +125,7 @@
                 <button id="test-install" type="button">Installieren</button>
             </div>
         </fieldset>
+        <p id="firmware-blocked" class="feedback" hidden></p>
         <p id="update-feedback" class="feedback" role="status"></p>
     </details>
     <details id="diagnostics-panel" hidden>
@@ -204,6 +207,7 @@ async function request(action, data, feedback) {
         });
         deviceState = state;
         if (state.firmware) lastFirmware = state.firmware;
+        if (state.name) document.title = el('device-name').textContent = state.name;
         el('summary').textContent = state.summary;
         el('activity').textContent = state.active ? 'Gespräch aktiv' : 'Bereit';
         el('notice').hidden = true;
@@ -325,7 +329,8 @@ function resolveFirmwareInstall(update) {
 
 function renderManagement(state) {
     const {admin, access, update, diagnostics} = state;
-    const busy = managing || state.active || !!update?.busy || !!requestedFirmware;
+    const waitingForBoot = update?.boot_confirmed === false;
+    const busy = managing || state.active || !!update?.busy || waitingForBoot;
     const sources = admin ? (state.settings_sources || []) : [];
     const source = el('settings-source');
     const signature = JSON.stringify(sources);
@@ -350,6 +355,10 @@ function renderManagement(state) {
     el('update-panel').hidden = !update;
     if (update) {
         el('installed-firmware').textContent = 'Installiert · ' + (update.installed || 'unbekannt');
+        const blocked = el('firmware-blocked');
+        blocked.textContent = state.active ? 'Die Update-Schaltflächen sind während eines Gesprächs gesperrt.'
+            : waitingForBoot ? 'Der ESP bestätigt noch den Neustart.' : '';
+        blocked.hidden = !blocked.textContent;
         el('auto-install').checked = update.auto_install;
         el('auto-install').disabled = busy;
         el('test-firmware').hidden = !update.test;
