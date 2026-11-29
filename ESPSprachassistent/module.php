@@ -739,18 +739,24 @@ class ESPSprachassistent extends IPSModule
         $status = [];
         try {
             $status = $this->PairedStatus();
-            $url = trim($url);
-            if (preg_match('~\A(https://[a-z0-9.:-]+(?:/[^\x00-\x20?#]+)?)/s/([a-z0-9_-]+)/?\z~i', $url, $match)) {
-                $url = $match[1] . '/public.php/dav/files/' . $match[2] . '/ota-test.json';
-            }
-            $this->Api('/api/update', ['action' => 'configure_test', 'url' => $url], 5);
+            $url = $this->ConfigureTestFirmware($url);
             $this->UpdateFormField('TestFirmwareAddress', 'value', $url);
-            $this->WatchFirmware(true, '', 30);
         } catch (RuntimeException $error) {
             $channel = $status['update']['test'] ?? [];
             if (isset($channel['url'])) $this->UpdateFormField('TestFirmwareAddress', 'value', $channel['url']);
             $this->UpdateFormField('TestFirmwareStatus', 'caption', $error->getMessage());
         }
+    }
+
+    private function ConfigureTestFirmware(string $url): string
+    {
+        $url = trim($url);
+        if (preg_match('~\A(https://[a-z0-9.:-]+(?:/[^\x00-\x20?#]+)?)/s/([a-z0-9_-]+)/?\z~i', $url, $match)) {
+            $url = $match[1] . '/public.php/dav/files/' . $match[2] . '/ota-test.json';
+        }
+        $this->Api('/api/update', ['action' => 'configure_test', 'url' => $url], 5);
+        $this->WatchFirmware(true, '', 30);
+        return $url;
     }
 
     public function SetAutoFirmware(bool $enabled): void
@@ -772,12 +778,17 @@ class ESPSprachassistent extends IPSModule
         $name = $test ? 'TestFirmware' : 'Firmware';
         try {
             $this->PairedStatus();
-            $this->Api('/api/update', ['action' => $test ? 'check_test' : 'check'], 5);
+            $this->StartFirmwareCheck($test);
             $this->UpdateFormField($name . 'Status', 'caption', 'Der ESP sucht nach einem Update …');
-            $this->WatchFirmware($test, '', 30);
         } catch (RuntimeException $error) {
             $this->UpdateFormField($name . 'Status', 'caption', $error->getMessage());
         }
+    }
+
+    private function StartFirmwareCheck(bool $test): void
+    {
+        $this->Api('/api/update', ['action' => $test ? 'check_test' : 'check'], 5);
+        $this->WatchFirmware($test, '', 30);
     }
 
     public function InstallFirmware(bool $test): void
@@ -786,18 +797,24 @@ class ESPSprachassistent extends IPSModule
         try {
             $status = $this->PairedStatus();
             $offer = explode('|', $this->GetBuffer($name . 'Offer'), 2);
-            $channel = $test ? ($status['update']['test'] ?? []) : ($status['update'] ?? []);
-            if (count($offer) !== 2 || $offer !== [$channel['available'] ?? '', $channel['sha256'] ?? '']) {
-                throw new RuntimeException('Das Update-Angebot hat sich geändert. Bitte erneut suchen.');
-            }
-            if ($status['active'] ?? false) throw new RuntimeException('Bitte zuerst das Gespräch beenden.');
-            $this->Api('/api/update', ['action' => $test ? 'install_test' : 'install',
-                'version' => $offer[0], 'sha256' => $offer[1]], 5);
+            $this->StartFirmwareInstall($test, $status, $offer);
             $this->UpdateFormField($name . 'Status', 'caption', 'Der ESP lädt die Firmware …');
-            $this->WatchFirmware($test, $offer[0], 240);
         } catch (RuntimeException $error) {
             $this->UpdateFormField($name . 'Status', 'caption', $error->getMessage());
         }
+    }
+
+    private function StartFirmwareInstall(bool $test, array $status, array $offer): void
+    {
+        $channel = $test ? ($status['update']['test'] ?? []) : ($status['update'] ?? []);
+        if ($offer !== [$channel['available'] ?? '', $channel['sha256'] ?? ''] ||
+            $offer[0] === '' || !preg_match('/\A[0-9a-f]{64}\z/i', $offer[1])) {
+            throw new RuntimeException('Das Update-Angebot hat sich geändert. Bitte erneut suchen.');
+        }
+        if ($status['active'] ?? false) throw new RuntimeException('Bitte zuerst das Gespräch beenden.');
+        $this->Api('/api/update', ['action' => $test ? 'install_test' : 'install',
+            'version' => $offer[0], 'sha256' => $offer[1]], 5);
+        $this->WatchFirmware($test, $offer[0], 240);
     }
 
     private function WatchFirmware(bool $test, string $expected, int $seconds): void
@@ -918,46 +935,52 @@ class ESPSprachassistent extends IPSModule
     public function SaveAndCheckAccess(string $openai, string $endpoint, string $token): void
     {
         try {
-            $status = $this->PairedStatus();
-            if (($status['active'] ?? false) || ($status['update']['busy'] ?? false)) {
-                throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
-            }
-            $this->WriteAccess($openai, $endpoint, $token, $status);
-            $this->UpdateFormField('OpenAIInput', 'value', '');
-            $this->UpdateFormField('MCPTokenInput', 'value', '');
-            $status = $this->PairedStatus();
-            $checks = [];
-            $messages = [];
-            if ($status['key_set'] ?? $status['key_saved'] ?? false) {
-                if (isset($status['openai_diagnostics'])) {
-                    $checks['OpenAI'] = ['/api/openai-test', 'openai_diagnostics'];
-                } else {
-                    $messages[] = 'Für die OpenAI-Schlüsselprüfung brauchst du Firmware 0.50.84 oder neuer.';
-                }
-            }
-            if (!empty($status['symcon']['endpoint'])) {
-                $checks['MCP'] = ['/api/mcp-test', 'mcp_diagnostics'];
-            }
-            $poll = false;
-            foreach ($checks as $name => [$path, $field]) {
-                if (!($status[$field]['running'] ?? false)) {
-                    try {
-                        $this->Api($path, ['check' => true], 5);
-                        $status[$field]['running'] = true;
-                    } catch (RuntimeException) {
-                        $messages[] = $name . '-Prüfung konnte nicht gestartet werden.';
-                        continue;
-                    }
-                }
-                $poll = true;
-            }
-            if ($poll) $this->SetBuffer('AccessCheckDeadline', (string) (time() + 90));
-            $this->UpdateAccessStatus($status);
-            $this->UpdateFormField('AccessFeedback', 'caption', implode(' ', $messages));
+            [, $message] = $this->StartAccessChecks($openai, $endpoint, $token, $this->PairedStatus());
+            $this->UpdateFormField('AccessFeedback', 'caption', $message);
         } catch (RuntimeException $error) {
             $this->SetBuffer('DeviceSummaryNext', '0');
             $this->UpdateFormField('AccessFeedback', 'caption', $error->getMessage());
         }
+    }
+
+    private function StartAccessChecks(string $openai, string $endpoint, string $token, array $status): array
+    {
+        if (($status['active'] ?? false) || ($status['update']['busy'] ?? false)) {
+            throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
+        }
+        $this->WriteAccess($openai, $endpoint, $token, $status);
+        $this->UpdateFormField('OpenAIInput', 'value', '');
+        $this->UpdateFormField('MCPTokenInput', 'value', '');
+        $status = $this->PairedStatus();
+        if ($endpoint !== '') $this->UpdateFormField('MCPAddressInput', 'value', (string) ($status['symcon']['endpoint'] ?? ''));
+        $checks = [];
+        $messages = [];
+        if ($status['key_set'] ?? $status['key_saved'] ?? false) {
+            if (isset($status['openai_diagnostics'])) {
+                $checks['OpenAI'] = ['/api/openai-test', 'openai_diagnostics'];
+            } else {
+                $messages[] = 'Für die OpenAI-Schlüsselprüfung brauchst du Firmware 0.50.84 oder neuer.';
+            }
+        }
+        if (!empty($status['symcon']['endpoint'])) {
+            $checks['MCP'] = ['/api/mcp-test', 'mcp_diagnostics'];
+        }
+        $poll = false;
+        foreach ($checks as $name => [$path, $field]) {
+            if (!($status[$field]['running'] ?? false)) {
+                try {
+                    $this->Api($path, ['check' => true], 5);
+                    $status[$field]['running'] = true;
+                } catch (RuntimeException) {
+                    $messages[] = $name . '-Prüfung konnte nicht gestartet werden.';
+                    continue;
+                }
+            }
+            $poll = true;
+        }
+        if ($poll) $this->SetBuffer('AccessCheckDeadline', (string) (time() + 90));
+        $this->UpdateAccessStatus($status);
+        return [$status, implode(' ', $messages)];
     }
 
     private function WriteAccess(string $openai, string $endpoint, string $token, array $status): void
@@ -1165,25 +1188,176 @@ class ESPSprachassistent extends IPSModule
     {
         if (!$this->ShowDeviceTile()) throw new RuntimeException('Die Gerätekachel ist nicht aktiviert.');
         $status = $this->PairedStatus();
+        $admin = function_exists('IPS_IsAdministrator') && IPS_IsAdministrator();
+        $message = '';
         $action = $request['action'] ?? '';
         if ($action === 'mark_wake') {
             $id = $request['id'] ?? null;
             if (!is_int($id) || $id < 1) throw new RuntimeException('Ungültige Weckwortprüfung.');
             $this->Api('/api/wake', ['confirm_cloud_wake' => $id], 5);
             $status = $this->PairedStatus();
+        } elseif ($action === 'save') {
+            $fields = $this->DeviceSettings($status);
+            $changes = $request['changes'] ?? null;
+            if (!is_array($changes) || count($changes) !== 1 || array_diff_key($changes, $fields) !== []) {
+                throw new RuntimeException('Unbekannte Geräteeinstellung.');
+            }
+            $pending = $this->ValidateChanges($changes, $fields);
+            if ($pending !== []) {
+                $this->ApplyDeviceSettings($pending, $status);
+                $status = $this->PairedStatus();
+                foreach (array_intersect_key($this->DeviceSettings($status), $pending) as $field) {
+                    $this->UpdateFormField($field['name'], 'value', $field['value']);
+                }
+                $this->UpdateFormField('DeviceSettingsStatus', 'caption', 'Einstellung am ESP gespeichert.');
+            }
+        } elseif ($action === 'access') {
+            $openai = self::TileInput($request, 'openai', 512, '');
+            $endpoint = self::TileInput($request, 'endpoint', 512, '');
+            $token = self::TileInput($request, 'token', 512, '');
+            if (!$admin && ($openai !== '' || $endpoint !== '' || $token !== '')) {
+                throw new RuntimeException('Zugangsdaten können nur als Symcon-Administrator geändert werden.');
+            }
+            if ($endpoint !== '' && $endpoint !== ($status['symcon']['endpoint'] ?? '') &&
+                ($status['symcon']['token_saved'] ?? false) && $token === '') {
+                throw new RuntimeException('Für die neue MCP-Adresse bitte auch den zugehörigen Token eingeben.');
+            }
+            [$status, $message] = $this->StartAccessChecks($openai, $endpoint, $token, $status);
+        } elseif ($action === 'firmware') {
+            $message = $this->DeviceTileFirmwareAction($request, $status, $admin);
+            try {
+                $status = $this->PairedStatus();
+            } catch (RuntimeException $error) {
+                if (($request['operation'] ?? '') !== 'install') throw $error;
+                // The install command was accepted. The next status fetch may happen during reboot.
+                $status['update']['busy'] = true;
+            }
+        } elseif ($action === 'diagnostics') {
+            if (!$admin) throw new RuntimeException('Diagnose-Einstellungen können nur als Symcon-Administrator geändert werden.');
+            $upload = $status['diagnostics_upload'] ?? throw new RuntimeException('Der ESP unterstützt keine Diagnose-Uploads.');
+            $operation = $request['operation'] ?? '';
+            $url = $operation === 'address' ? trim(self::TileInput($request, 'url', 1024)) : (string) ($upload['url'] ?? '');
+            $cfg = match ($operation) {
+                'address' => ['action' => 'configure_upload', 'url' => $url,
+                    'enabled' => $url !== '' && (bool) ($upload['enabled'] ?? false)],
+                'enabled' => ['action' => 'configure_upload', 'url' => (string) ($upload['url'] ?? ''),
+                    'enabled' => self::TileToggle($request)],
+                'cloud_words' => ['action' => 'configure_cloud_words', 'enabled' => self::TileToggle($request)],
+                default => throw new RuntimeException('Unbekannte Diagnose-Einstellung.'),
+            };
+            $this->Api('/api/wake-diag', $cfg, 5);
+            $status = $this->PairedStatus();
+            $this->ReloadForm();
+            $message = 'Diagnose-Einstellungen gespeichert.';
         } elseif ($action !== 'state') {
             throw new RuntimeException('Unbekannte Geräteaktion.');
         }
-        $history = $status['wake']['cloud_history'] ?? [];
+        $history = $status['wake']['cloud_history'] ?? null;
+        if (!is_array($history)) {
+            try {
+                $history = $this->Api('/api/wake', null, 3)['cloud_history'] ?? null;
+            } catch (RuntimeException) {
+                $history = null;
+            }
+        }
         return [
             'summary' => $this->DeviceSummary($status),
             'firmware' => $this->GetBuffer('LastFirmwareVersion'),
             'active' => (bool) ($status['active'] ?? false),
             'settings' => $this->DeviceSettings($status),
+            'admin' => $admin,
+            'message' => $message,
+            'update' => isset($status['update']) ? $this->DeviceTileFirmware($status) : null,
+            'access' => [
+                'status' => array_column($this->AccessStatusFields($status), 'caption', 'name'),
+                'openai_check' => isset($status['openai_diagnostics']),
+                'running' => (bool) (($status['openai_diagnostics']['running'] ?? false) || ($status['mcp_diagnostics']['running'] ?? false)),
+            ],
+            'diagnostics' => isset($status['diagnostics_upload']) ? [
+                'configured' => !empty($status['diagnostics_upload']['url']),
+                'enabled' => (bool) ($status['diagnostics_upload']['enabled'] ?? false),
+                'active' => (bool) ($status['diagnostics_upload']['active'] ?? false),
+                'cloud_words' => (bool) ($status['diagnostics_upload']['cloud_words'] ?? false),
+            ] : null,
+            'wake_history_available' => is_array($history),
             'wake_history' => array_values(array_map(static fn (array $item): array =>
                 array_intersect_key($item, array_flip(['id', 'epoch', 'state', 'text', 'user_confirmed'])),
-                array_filter(array_slice($history, 0, 16), 'is_array'))),
+                array_filter(array_slice(is_array($history) ? $history : [], 0, 16), 'is_array'))),
         ];
+    }
+
+    private static function TileInput(array $request, string $key, int $length, ?string $default = null): string
+    {
+        $value = $request[$key] ?? $default;
+        if (!is_string($value) || strlen($value) > $length || preg_match('/[\x00-\x1f\x7f]/', $value)) {
+            throw new RuntimeException('Bitte die Eingabe prüfen.');
+        }
+        return $value;
+    }
+
+    private static function TileToggle(array $request): bool
+    {
+        $value = $request['enabled'] ?? null;
+        if (!is_bool($value)) throw new RuntimeException('Ungültiger Schalterwert.');
+        return $value;
+    }
+
+    private function DeviceTileFirmwareAction(array $request, array $status, bool $admin): string
+    {
+        $test = $request['test'] ?? false;
+        if (!is_bool($test) || !isset($status['update']) || ($test && !isset($status['update']['test']))) {
+            throw new RuntimeException('Dieser Update-Kanal ist nicht verfügbar.');
+        }
+        if (($status['active'] ?? false) || ($status['update']['busy'] ?? false)) {
+            throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
+        }
+        switch ($request['operation'] ?? '') {
+            case 'check':
+                $this->StartFirmwareCheck($test);
+                return 'Der ESP sucht nach einem Update …';
+            case 'install':
+                $this->StartFirmwareInstall($test, $status, [
+                    self::TileInput($request, 'version', 32),
+                    self::TileInput($request, 'sha256', 64),
+                ]);
+                return 'Der ESP lädt die Firmware und startet danach neu.';
+            case 'auto':
+                $enabled = self::TileToggle($request);
+                $this->Api('/api/update', ['action' => 'auto_install', 'enabled' => $enabled], 5);
+                $this->UpdateFormField('AutoFirmware', 'value', $enabled);
+                return 'Einstellung gespeichert.';
+            case 'address':
+                if (!$admin || !$test) throw new RuntimeException('Den Testlink kann ein Symcon-Administrator ändern.');
+                $url = $this->ConfigureTestFirmware(self::TileInput($request, 'url', 1024));
+                $this->UpdateFormField('TestFirmwareAddress', 'value', $url);
+                return $url === '' ? 'Testlink entfernt.' : 'Testlink gespeichert.';
+        }
+        throw new RuntimeException('Unbekannte Firmware-Aktion.');
+    }
+
+    private function DeviceTileFirmware(array $status): array
+    {
+        $update = $status['update'];
+        $result = [
+            'installed' => (string) ($update['installed_version'] ?? ''),
+            'boot_confirmed' => (bool) ($update['boot_confirmed'] ?? true),
+            'busy' => (bool) ($update['busy'] ?? false) || (bool) ($status['active'] ?? false),
+            'auto_install' => (bool) ($update['auto_install'] ?? false),
+        ];
+        foreach ([false, true] as $test) {
+            if ($test && !isset($update['test'])) continue;
+            $channel = $test ? $update['test'] : $update;
+            $fields = self::FirmwareFields($status, $test);
+            $result[$test ? 'test' : 'regular'] = [
+                'message' => $fields[0]['caption'],
+                'can_check' => $fields[1]['enabled'],
+                'can_install' => $fields[2]['enabled'] && preg_match('/\A[0-9a-f]{64}\z/i', $channel['sha256'] ?? ''),
+                'available' => (string) ($channel['available'] ?? ''),
+                'sha256' => (string) ($channel['sha256'] ?? ''),
+                'configured' => !$test || !empty($channel['url']),
+            ];
+        }
+        return $result;
     }
 
     private function MusicRequest(array $request): array

@@ -34,10 +34,28 @@
         }
         :focus-visible { outline: 2px solid var(--tile-accent); outline-offset: 2px; }
         ul { list-style: none; margin: 0; padding: 0; }
-        li, dl div { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .7rem; padding: .45rem 0; }
+        li { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .7rem; padding: .45rem 0; }
         li + li { border-top: 1px solid var(--tile-border); }
-        dt { flex: 1; }
-        dd { margin: 0; overflow-wrap: anywhere; }
+        .field {
+            display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, 42%);
+            align-items: center; gap: .35rem .65rem; padding: .45rem 0; overflow-wrap: anywhere;
+        }
+        .field > span { display: flex; align-items: center; justify-content: flex-end; gap: .35rem; }
+        .field input:not([type="checkbox"]), .field select {
+            width: 100%; min-width: 0; padding: .35rem .4rem; font: inherit; color: inherit;
+            background: var(--tile-surface); border: 1px solid var(--tile-border); border-radius: .35rem;
+        }
+        input[type="checkbox"] { accent-color: var(--tile-accent); width: 1.1rem; height: 1.1rem; }
+        button:disabled { cursor: default; opacity: .55; }
+        .actions { display: flex; flex-wrap: wrap; gap: .4rem; margin: .55rem 0; }
+        fieldset { min-inline-size: 0; margin: .65rem 0; border: 1px solid var(--tile-border); border-radius: .4rem; }
+        .feedback:empty { display: none; }
+        .field .feedback { display: block; grid-column: 1 / -1; text-align: end; font-size: .85rem; }
+        .field .feedback:empty { display: none; }
+        @media (max-width: 24rem) {
+            .field { grid-template-columns: minmax(0, 1fr) minmax(4rem, 38%); font-size: .92rem; }
+        }
+        [hidden] { display: none !important; }
         .words { flex: 1; min-width: 7rem; overflow-wrap: anywhere; }
         #notice { border-inline-start: .2rem solid var(--tile-accent); padding-inline-start: .5rem; }
     </style>
@@ -52,7 +70,68 @@
     <details>
         <summary>Gerätekonfiguration</summary>
         <p id="settings-empty">Warte auf den Abgleich mit dem ESP.</p>
-        <dl id="settings"></dl>
+        <div id="settings"></div>
+    </details>
+    <details id="access-panel" hidden>
+        <summary>OpenAI und MCP</summary>
+        <p id="openai-status"></p>
+        <p id="mcp-status"></p>
+        <form id="access-form">
+            <div id="access-inputs" hidden>
+                <label class="field">Neuer OpenAI-Schlüssel <input id="new-openai" type="password" autocomplete="new-password" maxlength="512"></label>
+                <label class="field">Neue MCP-Adresse <input id="new-mcp-address" type="text" inputmode="url" maxlength="512"></label>
+                <label class="field">Neuer MCP-Token <input id="new-mcp-token" type="password" autocomplete="new-password" maxlength="512"></label>
+                <p>Leere Felder behalten die gespeicherten Werte.</p>
+            </div>
+            <button id="access-submit" type="submit">Verbindungen prüfen</button>
+        </form>
+        <p id="access-feedback" class="feedback" role="status"></p>
+    </details>
+    <details id="update-panel" hidden>
+        <summary>Firmware-Update</summary>
+        <p id="installed-firmware"></p>
+        <fieldset>
+            <legend>Reguläre Firmware</legend>
+            <label class="field">Reguläre Updates automatisch installieren <span><input id="auto-install" type="checkbox"></span></label>
+            <p id="regular-status"></p>
+            <div class="actions">
+                <button id="regular-check" type="button">Nach Update suchen</button>
+                <button id="regular-install" type="button">Installieren</button>
+            </div>
+        </fieldset>
+        <fieldset id="test-firmware" hidden>
+            <legend>Testversion</legend>
+            <p id="test-configured"></p>
+            <form id="test-link" hidden>
+                <label class="field">Nextcloud-Testlink (optional) <input id="test-address" type="password" inputmode="url" autocomplete="off" maxlength="1024" required></label>
+                <div class="actions">
+                    <button type="submit">Testlink speichern</button>
+                    <button id="test-link-clear" type="button" hidden>Testlink entfernen</button>
+                </div>
+            </form>
+            <p id="test-status"></p>
+            <div class="actions">
+                <button id="test-check" type="button">Nach Testversion suchen</button>
+                <button id="test-install" type="button">Installieren</button>
+            </div>
+        </fieldset>
+        <p id="update-feedback" class="feedback" role="status"></p>
+    </details>
+    <details id="diagnostics-panel" hidden>
+        <summary>Nextcloud-Diagnose</summary>
+        <p id="diagnostics-status"></p>
+        <div id="diagnostics-controls" hidden>
+            <form id="diagnostics-link">
+                <label class="field">Nextcloud-Diagnoselink (optional) <input id="diagnostics-address" type="password" inputmode="url" autocomplete="off" maxlength="1024" required></label>
+                <div class="actions">
+                    <button type="submit">Diagnoselink speichern</button>
+                    <button id="diagnostics-link-clear" type="button" hidden>Diagnoselink entfernen</button>
+                </div>
+            </form>
+            <label class="field">Diagnose-Upload aktivieren <span><input id="diagnostics-enabled" type="checkbox"></span></label>
+            <label class="field">Wortlaut der Weckwortprüfung hochladen <span><input id="diagnostics-words" type="checkbox"></span></label>
+        </div>
+        <p id="diagnostics-feedback" class="feedback" role="status"></p>
     </details>
     <section aria-labelledby="history-title">
         <h2 id="history-title">Letzte Weckwortprüfungen</h2>
@@ -71,6 +150,12 @@ let requestQueue = Promise.resolve();
 let lastFirmware = '';
 let settingsSignature = '';
 let historySignature = '';
+let settingsControls = new Map();
+let deviceState;
+let requestedFirmware = '';
+let updateFeedbackUntil = 0;
+let managing = false;
+let nextRefresh = 0;
 
 function handleMessage(message) {
     if (typeof message === 'string') {
@@ -84,22 +169,22 @@ function handleMessage(message) {
     else entry.resolve(message.result);
 }
 
-function run(action, data = {}) {
+function run(action, data = {}, feedback = el('notice')) {
     if (busy && action === 'state') return Promise.resolve();
     busy = true;
-    const next = requestQueue.then(() => request(action, data));
+    const next = requestQueue.then(() => request(action, data, feedback));
     requestQueue = next;
     return next.finally(() => { if (requestQueue === next) busy = false; });
 }
 
-async function request(action, data) {
+async function request(action, data, feedback) {
     const id = session + '-' + ++sequence;
     try {
         const state = await new Promise((resolve, reject) => {
             const timeout = setTimeout(() => {
                 pending.delete(id);
                 reject(new Error('Symcon hat den ESP nicht rechtzeitig erreicht.'));
-            }, 12000);
+            }, action === 'state' ? 12000 : 26000);
             pending.set(id, {resolve, reject, timeout});
             try {
                 requestAction('Device', JSON.stringify({action, request_id: id, ...data}));
@@ -109,47 +194,229 @@ async function request(action, data) {
                 reject(error);
             }
         });
+        deviceState = state;
         if (state.firmware) lastFirmware = state.firmware;
         el('summary').textContent = state.summary;
         el('activity').textContent = state.active ? 'Gespräch aktiv' : 'Bereit';
         el('notice').hidden = true;
         renderSettings(state.settings);
-        renderHistory(state.wake_history);
+        renderManagement(state);
+        renderHistory(state.wake_history, state.wake_history_available !== false);
+        if (action !== 'state') {
+            feedback.textContent = state.message || '';
+            feedback.hidden = !state.message;
+        }
+        return state;
     } catch (error) {
         if (action === 'state') {
             el('summary').textContent = (lastFirmware ? 'Firmware ' + lastFirmware + ' · ' : '') + 'Kein aktueller Abgleich mit dem ESP';
             el('activity').textContent = '';
         }
-        el('notice').textContent = error.message;
-        el('notice').hidden = false;
+        if (action !== 'state' || !requestedFirmware || Date.now() >= updateFeedbackUntil) {
+            feedback.textContent = error.message;
+            feedback.hidden = false;
+        }
+        return null;
     }
 }
 
 function renderSettings(fields) {
-    const signature = JSON.stringify(fields);
-    if (signature === settingsSignature) return;
-    settingsSignature = signature;
-    const rows = Object.values(fields);
+    const rows = Object.entries(fields);
     el('settings-empty').hidden = rows.length > 0;
     el('settings-empty').textContent = 'Der ESP liefert keine Geräteeinstellungen.';
-    el('settings').replaceChildren(...rows.map(field => {
-        const row = document.createElement('div');
-        const caption = document.createElement('dt');
-        const value = document.createElement('dd');
-        caption.textContent = field.caption;
-        if (field.type === 'CheckBox') value.textContent = field.value ? 'Ein' : 'Aus';
-        else if (field.type === 'Select') value.textContent = field.options.find(option => option.value === field.value)?.caption || '—';
-        else value.textContent = String(field.value) + (field.suffix ? ' ' + field.suffix : '');
-        row.append(caption, value);
-        return row;
-    }));
+    const signature = JSON.stringify(rows.map(([key, {value, ...field}]) => [key, field]));
+    if (signature !== settingsSignature && !el('settings').contains(document.activeElement)) {
+        settingsSignature = signature;
+        settingsControls = new Map(rows.map(([key, field]) => [key, makeSetting(key, field)]));
+        el('settings').replaceChildren(...[...settingsControls.values()].map(control => control.row));
+    }
+    for (const [key, field] of rows) {
+        const control = settingsControls.get(key);
+        if (!control) continue;
+        control.saved = field.value;
+        if (!control.saving && control.input !== document.activeElement) showSetting(control);
+    }
 }
 
-function renderHistory(history) {
+function makeSetting(key, field) {
+    const row = document.createElement('label');
+    const wrap = document.createElement('span');
+    const feedback = document.createElement('span');
+    const options = field.options || [];
+    const input = document.createElement(field.type === 'Select' ? 'select' : 'input');
+    row.className = 'field';
+    feedback.className = 'feedback';
+    feedback.setAttribute('role', 'status');
+    if (field.type === 'Select') {
+        input.append(...options.map(option => new Option(option.caption)));
+    } else if (field.type === 'CheckBox') {
+        input.type = 'checkbox';
+    } else if (field.type === 'NumberSpinner') {
+        input.type = 'number';
+        input.min = field.minimum;
+        input.max = field.maximum;
+        input.step = 1;
+        input.required = true;
+    } else {
+        input.type = 'text';
+        input.maxLength = 96;
+    }
+    wrap.append(input, field.suffix || '');
+    row.append(field.caption, wrap, feedback);
+    const control = {row, input, options, saved:field.value, saving:false};
+    showSetting(control);
+    input.addEventListener('change', async () => {
+        if (!input.reportValidity() || control.saving) return;
+        const value = input.tagName === 'SELECT' ? options[input.selectedIndex]?.value
+            : input.type === 'number' ? input.valueAsNumber
+            : input.type === 'checkbox' ? input.checked : input.value;
+        if (value === undefined || value === control.saved) return;
+        control.saving = input.disabled = true;
+        feedback.textContent = 'Wird gespeichert …';
+        const state = await run('save', {changes:{[key]:value}}, feedback);
+        control.saving = input.disabled = false;
+        showSetting(control);
+        if (state) {
+            feedback.textContent = 'Gespeichert';
+            feedback.hidden = false;
+        }
+    });
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && (input.type === 'text' || input.type === 'number')) input.blur();
+    });
+    return control;
+}
+
+function showSetting({input, options, saved}) {
+    if (input.tagName === 'SELECT') input.selectedIndex = options.findIndex(option => option.value === saved);
+    else if (input.type === 'checkbox') input.checked = saved;
+    else input.value = saved;
+}
+
+function renderManagement(state) {
+    const {admin, access, update, diagnostics} = state;
+    if (requestedFirmware && update?.installed === requestedFirmware && update.boot_confirmed) {
+        el('update-feedback').textContent = requestedFirmware + ' installiert und Neustart bestätigt.';
+        el('update-feedback').hidden = false;
+        requestedFirmware = '';
+    } else if (requestedFirmware && Date.now() >= updateFeedbackUntil) {
+        el('update-feedback').textContent = 'Der ESP hat den Neustart noch nicht bestätigt. Installierte Version prüfen.';
+        el('update-feedback').hidden = false;
+        requestedFirmware = '';
+    }
+    const busy = managing || state.active || !!update?.busy || requestedFirmware !== '';
+    el('access-panel').hidden = !access;
+    if (access) {
+        el('openai-status').textContent = access.status.OpenAIStatus;
+        el('mcp-status').textContent = access.status.McpStatus;
+        el('access-inputs').hidden = !admin;
+        el('access-submit').disabled = busy || access.running;
+        el('access-submit').textContent = (admin ? 'Speichern und ' : '') +
+            (access.openai_check ? 'Verbindungen prüfen' : 'MCP prüfen');
+    }
+    el('update-panel').hidden = !update;
+    if (update) {
+        el('installed-firmware').textContent = 'Installiert · ' + (update.installed || 'unbekannt');
+        el('auto-install').checked = update.auto_install;
+        el('auto-install').disabled = busy;
+        el('test-firmware').hidden = !update.test;
+        for (const [name, channel] of [['regular', update.regular], ['test', update.test]]) {
+            if (!channel) continue;
+            el(name + '-status').textContent = channel.message;
+            el(name + '-check').disabled = busy || !channel.can_check;
+            const install = el(name + '-install');
+            install.disabled = busy || !channel.can_install;
+            install.textContent = channel.available ? channel.available + ' installieren' : 'Installieren';
+        }
+        if (update.test) {
+            el('test-configured').textContent = update.test.configured ? 'Testlink hinterlegt' : 'Kein Testlink hinterlegt';
+            el('test-link').hidden = !admin;
+            el('test-link-clear').hidden = !update.test.configured;
+            for (const control of el('test-link').elements) control.disabled = busy;
+        }
+    }
+    el('diagnostics-panel').hidden = !diagnostics;
+    if (diagnostics) {
+        el('diagnostics-status').textContent = diagnostics.active ? 'Diagnose-Upload aktiv'
+            : diagnostics.configured ? 'Diagnosefreigabe hinterlegt · Upload aus' : 'Keine Diagnosefreigabe hinterlegt';
+        el('diagnostics-controls').hidden = !admin;
+        el('diagnostics-link-clear').hidden = !diagnostics.configured;
+        for (const control of el('diagnostics-link').elements) control.disabled = busy;
+        el('diagnostics-enabled').checked = diagnostics.enabled;
+        el('diagnostics-enabled').disabled = busy || !diagnostics.configured;
+        el('diagnostics-words').checked = diagnostics.cloud_words;
+        el('diagnostics-words').disabled = busy || !diagnostics.active;
+    }
+}
+
+async function manage(action, data, feedback) {
+    if (!deviceState || managing) return null;
+    managing = true;
+    const feedbackElement = el(feedback);
+    feedbackElement.textContent = 'Wird ausgeführt …';
+    feedbackElement.hidden = false;
+    renderManagement(deviceState);
+    try {
+        return await run(action, data, feedbackElement);
+    } finally {
+        managing = false;
+        renderManagement(deviceState);
+    }
+}
+
+el('access-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const state = await manage('access', {
+        openai: el('new-openai').value.trim(),
+        endpoint: el('new-mcp-address').value.trim(),
+        token: el('new-mcp-token').value.trim()
+    }, 'access-feedback');
+    if (state) event.target.reset();
+});
+
+const firmware = (operation, data) => manage('firmware', {operation, ...data}, 'update-feedback');
+for (const [name, test] of [['regular', false], ['test', true]]) {
+    el(name + '-check').addEventListener('click', () => firmware('check', {test}));
+    el(name + '-install').addEventListener('click', async () => {
+        const offer = deviceState?.update?.[name];
+        if (!offer?.can_install || !window.confirm('Firmware ' + offer.available + ' installieren? Der ESP startet anschliessend neu.')) return;
+        requestedFirmware = offer.available;
+        updateFeedbackUntil = Date.now() + 240000;
+        if (!await firmware('install', {test, version:offer.available, sha256:offer.sha256})) {
+            requestedFirmware = '';
+            renderManagement(deviceState);
+        }
+    });
+}
+el('auto-install').addEventListener('change', event => firmware('auto', {enabled:event.target.checked}));
+el('test-link').addEventListener('submit', async event => {
+    event.preventDefault();
+    const state = await firmware('address', {test:true, url:el('test-address').value.trim()});
+    if (state) event.target.reset();
+});
+el('test-link-clear').addEventListener('click', () => firmware('address', {test:true, url:''}));
+
+const diagnostics = (operation, data) => manage('diagnostics', {operation, ...data}, 'diagnostics-feedback');
+el('diagnostics-link').addEventListener('submit', async event => {
+    event.preventDefault();
+    const state = await diagnostics('address', {url:el('diagnostics-address').value.trim()});
+    if (state) event.target.reset();
+});
+el('diagnostics-link-clear').addEventListener('click', () => diagnostics('address', {url:''}));
+el('diagnostics-enabled').addEventListener('change', event => diagnostics('enabled', {enabled:event.target.checked}));
+el('diagnostics-words').addEventListener('change', event => diagnostics('cloud_words', {enabled:event.target.checked}));
+
+function renderHistory(history, available) {
+    if (!available) {
+        el('empty').textContent = 'Weckwortverlauf zurzeit nicht abrufbar.';
+        el('empty').hidden = false;
+        return;
+    }
     const signature = JSON.stringify(history);
+    el('empty').textContent = 'Keine Prüfungen vorhanden.';
+    el('empty').hidden = history.length > 0;
     if (signature === historySignature) return;
     historySignature = signature;
-    el('empty').hidden = history.length > 0;
     const verdicts = {accepted: 'Bestätigt', rejected: 'Abgewiesen', timeout: 'Zeitlimit', error: 'Verbindungsfehler'};
     el('history').replaceChildren(...history.map(item => {
         const row = document.createElement('li');
@@ -175,10 +442,14 @@ function renderHistory(history) {
     }));
 }
 
-function refresh() { if (!document.hidden) void run('state'); }
-document.addEventListener('visibilitychange', refresh);
-window.addEventListener('focus', refresh);
-setInterval(refresh, 6000);
+function refresh(force = false) {
+    if (document.hidden || busy || (!force && Date.now() < nextRefresh)) return;
+    nextRefresh = Date.now() + (requestedFirmware ? 2000 : 6000);
+    void run('state');
+}
+document.addEventListener('visibilitychange', () => refresh(true));
+window.addEventListener('focus', () => refresh(true));
+setInterval(refresh, 2000);
 refresh();
 </script>
 </body>
