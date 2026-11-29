@@ -401,7 +401,8 @@ function drawTargetChoices(selected) {
 function targetLabel(target, peers) {
     const model = target.model && !target.name.toLowerCase().includes(target.model.toLowerCase()) ? target.model : '';
     const same = target.address && peers.some(other => other.id !== target.id && other.name === target.name && other.model === target.model);
-    return [target.name, model, same ? target.address : ''].filter(Boolean).join(' · ');
+    const details = [model, same ? target.address : ''].filter(Boolean).join(', ');
+    return details ? target.name + ' (' + details + ')' : target.name;
 }
 
 function selectionLabel(rows, selected, label = row => row.name) {

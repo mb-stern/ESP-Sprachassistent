@@ -550,20 +550,29 @@ class ESPSprachassistent extends IPSModule
                     $fields[] = ['type' => 'Button', 'caption' => 'Einstellungen übernehmen',
                         'onClick' => 'ESPVOICE_CopyDeviceSettings($id, (int) $SettingsSource);'];
                 }
-                $formValues = [];
-                $autoSave = version_compare(IPS_GetKernelVersion(), '8.1', '>=');
-                foreach ($this->DeviceSettings($status) as $key => $field) {
-                    $value = '$' . $field['name'];
-                    $formValues[] = "'" . $key . "' => " . $value;
-                    if ($autoSave) {
-                        $field['onChange'] = "ESPVOICE_SaveDeviceSettings(\$id, json_encode(['$key' => $value]));";
-                    }
-                    $fields[] = $field;
+                $settings = $this->DeviceSettings($status);
+                if (isset($settings['voice_output'], $settings['speech_volume'], $settings['sonos_speech_volume'])) {
+                    $settings['voice_output']['onChange'] = 'ESPVOICE_ShowDeviceSpeechVolume($id, $DeviceSetting_voice_output);';
                 }
-                if (!$autoSave) {
+                $formValues = [];
+                foreach ($settings as $key => $field) {
+                    $formValues[] = var_export($key, true) . ' => $' . $field['name'];
+                }
+                if ($settings !== []) {
                     $fields[] = [
-                        'type' => 'Button', 'caption' => 'Geräteeinstellungen übernehmen',
-                        'onClick' => 'ESPVOICE_SaveDeviceSettings($id, json_encode([' . implode(', ', $formValues) . ']));'
+                        'type' => 'PopupButton', 'name' => 'EditDeviceSettings', 'caption' => 'Geräteeinstellungen bearbeiten',
+                        'onClick' => 'echo ESPVOICE_RefreshDeviceSettingsDialog($id);',
+                        'popup' => [
+                            'caption' => 'Geräteeinstellungen', 'closeCaption' => 'Abbrechen',
+                            'items' => [
+                                ...array_values($settings),
+                                ['type' => 'ValidationTextBox', 'name' => 'DeviceSettingsBaseline', 'caption' => '',
+                                    'visible' => false, 'value' => $this->DeviceSettingsBaseline($settings)],
+                            ],
+                            'buttons' => [['caption' => 'OK', 'onClick' =>
+                                'echo ESPVOICE_SaveDeviceSettings($id, json_encode([' . implode(', ', $formValues) .
+                                ']), $DeviceSettingsBaseline);']],
+                        ],
                     ];
                 }
                 $fields[] = ['type' => 'Label', 'name' => 'DeviceSettingsStatus', 'caption' => ''];
@@ -1089,33 +1098,55 @@ class ESPSprachassistent extends IPSModule
         return [$status, 'Einstellungen von «' . $sources[$source] . '» übernommen.'];
     }
 
-    public function SaveDeviceSettings(string $json): void
+    private function DeviceSettingsBaseline(array $fields): string
     {
-        $fields = [];
-        $pending = [];
+        return json_encode(array_map(static fn ($field) => $field['value'], $fields),
+            JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    public function ShowDeviceSpeechVolume(string $target): void
+    {
+        $this->UpdateFormField('DeviceSetting_speech_volume', 'visible', $target === 'esp');
+        $this->UpdateFormField('DeviceSetting_sonos_speech_volume', 'visible', $target !== 'esp');
+    }
+
+    public function RefreshDeviceSettingsDialog(): string
+    {
+        try {
+            $fields = $this->DeviceSettings($this->PairedStatus());
+            foreach ($fields as $field) {
+                $this->UpdateFormField($field['name'], 'value', $field['value']);
+                $this->UpdateFormField($field['name'], 'visible', $field['visible'] ?? true);
+            }
+            $this->UpdateFormField('DeviceSettingsBaseline', 'value', $this->DeviceSettingsBaseline($fields));
+            return '';
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+    }
+
+    public function SaveDeviceSettings(string $json, string $baselineJson = ''): string
+    {
         try {
             $status = $this->PairedStatus();
             $fields = $this->DeviceSettings($status);
             $changes = strlen($json) <= 4096 ? json_decode($json, true, 4) : null;
+            if ($baselineJson !== '' && is_array($changes)) {
+                $baseline = strlen($baselineJson) <= 4096 ? json_decode($baselineJson, true, 4) : null;
+                if (!is_array($baseline)) throw new RuntimeException('Bitte die Geräteeinstellungen erneut öffnen.');
+                $changes = array_filter($changes, static fn ($key) =>
+                    array_key_exists($key, $baseline) && $changes[$key] !== $baseline[$key], ARRAY_FILTER_USE_KEY);
+            }
             if (!is_array($changes) || array_diff_key($changes, $fields) !== []) {
                 throw new RuntimeException('Unbekannte Geräteeinstellung.');
             }
             $pending = $this->ValidateChanges($changes, $fields);
             $this->ApplyDeviceSettings($pending, $status);
             $this->UpdateFormField('DeviceSettingsStatus', 'caption', 'Einstellungen am ESP gespeichert.');
+            return '';
         } catch (RuntimeException $error) {
-            // Refresh rendered values if one request in a batch failed after others succeeded.
-            if ($pending !== []) {
-                try {
-                    $fields = $this->DeviceSettings($this->DeviceStatus());
-                } catch (RuntimeException) {
-                    $fields = [];
-                }
-            }
-            foreach ($fields as $field) {
-                $this->UpdateFormField($field['name'], 'value', $field['value']);
-            }
             $this->UpdateFormField('DeviceSettingsStatus', 'caption', $error->getMessage());
+            return $error->getMessage();
         }
     }
 
@@ -1253,18 +1284,16 @@ class ESPSprachassistent extends IPSModule
         } elseif ($action === 'save') {
             $fields = $this->DeviceSettings($status);
             $changes = $request['changes'] ?? null;
-            if (!is_array($changes) || count($changes) !== 1 || array_diff_key($changes, $fields) !== []) {
+            if (!is_array($changes) || $changes === [] || array_diff_key($changes, $fields) !== []) {
                 throw new RuntimeException('Unbekannte Geräteeinstellung.');
             }
             $pending = $this->ValidateChanges($changes, $fields);
             if ($pending !== []) {
                 $this->ApplyDeviceSettings($pending, $status);
                 $status = $this->PairedStatus();
-                foreach (array_intersect_key($this->DeviceSettings($status), $pending) as $field) {
-                    $this->UpdateFormField($field['name'], 'value', $field['value']);
-                }
-                $this->UpdateFormField('DeviceSettingsStatus', 'caption', 'Einstellung am ESP gespeichert.');
             }
+            $message = 'Einstellungen am ESP gespeichert.';
+            $this->UpdateFormField('DeviceSettingsStatus', 'caption', $message);
         } elseif ($action === 'copy_settings') {
             if (!$admin) throw new RuntimeException('Geräteübergreifende Einstellungen können nur als Symcon-Administrator übernommen werden.');
             $source = $request['source'] ?? null;

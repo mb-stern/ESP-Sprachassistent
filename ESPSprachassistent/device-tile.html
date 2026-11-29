@@ -52,8 +52,6 @@
         .actions { display: flex; flex-wrap: wrap; gap: .4rem; margin: .55rem 0; }
         fieldset { min-inline-size: 0; margin: .65rem 0; border: 1px solid var(--tile-border); border-radius: .4rem; }
         .feedback:empty { display: none; }
-        .field .feedback { display: block; grid-column: 1 / -1; text-align: end; font-size: .85rem; }
-        .field .feedback:empty { display: none; }
         @media (max-width: 24rem) {
             .field { grid-template-columns: minmax(0, 1fr) minmax(4rem, 38%); font-size: .92rem; }
         }
@@ -80,7 +78,14 @@
             <p id="settings-copy-feedback" class="feedback" role="status"></p>
         </form>
         <p id="settings-empty">Warte auf den Abgleich mit dem ESP.</p>
-        <div id="settings"></div>
+        <form id="settings-form" hidden>
+            <div id="settings"></div>
+            <div class="actions">
+                <button id="settings-save" type="submit" disabled>Übernehmen</button>
+                <button id="settings-cancel" type="button" disabled>Abbrechen</button>
+            </div>
+            <p id="settings-feedback" class="feedback" role="status" hidden></p>
+        </form>
     </details>
     <details id="access-panel" hidden>
         <summary>OpenAI und MCP</summary>
@@ -162,6 +167,8 @@ let lastFirmware = '';
 let settingsSignature = '';
 let historySignature = '';
 let settingsControls = new Map();
+const settingsDraft = new Map();
+let savingSettings = false;
 let sourcesSignature = '';
 let deviceState;
 let requestedFirmware = null;
@@ -195,7 +202,7 @@ async function request(action, data, feedback) {
             const timeout = setTimeout(() => {
                 pending.delete(id);
                 reject(new Error('Symcon hat den ESP nicht rechtzeitig erreicht.'));
-            }, action === 'state' ? 12000 : action === 'copy_settings' ? 75000 : 26000);
+            }, action === 'state' ? 12000 : ['copy_settings', 'save'].includes(action) ? 75000 : 26000);
             pending.set(id, {resolve, reject, timeout});
             try {
                 requestAction('Device', JSON.stringify({action, request_id: id, ...data}));
@@ -239,6 +246,7 @@ async function request(action, data, feedback) {
 function renderSettings(fields) {
     const rows = Object.entries(fields);
     el('settings-empty').hidden = rows.length > 0;
+    el('settings-form').hidden = rows.length === 0;
     el('settings-empty').textContent = 'Der ESP liefert keine Geräteeinstellungen.';
     const signature = JSON.stringify(rows.map(([key, {value, visible, ...field}]) => [key, field]));
     if (signature !== settingsSignature && !el('settings').contains(document.activeElement)) {
@@ -249,21 +257,25 @@ function renderSettings(fields) {
     for (const [key, field] of rows) {
         const control = settingsControls.get(key);
         if (!control) continue;
-        control.row.hidden = field.visible === false;
+        const target = settingsDraft.get('voice_output');
+        control.row.hidden = target !== undefined && fields.speech_volume && fields.sonos_speech_volume &&
+            (key === 'speech_volume' || key === 'sonos_speech_volume')
+            ? (target === 'esp') !== (key === 'speech_volume')
+            : field.visible === false;
         control.saved = field.value;
-        if (!control.saving && control.input !== document.activeElement) showSetting(control);
+        if (control.input !== document.activeElement) {
+            showSetting(control, settingsDraft.has(key) ? settingsDraft.get(key) : control.saved);
+        }
     }
+    updateSettingsButtons();
 }
 
 function makeSetting(key, field) {
     const row = document.createElement('label');
     const wrap = document.createElement('span');
-    const feedback = document.createElement('span');
     const options = field.options || [];
     const input = document.createElement(field.type === 'Select' ? 'select' : 'input');
     row.className = 'field';
-    feedback.className = 'feedback';
-    feedback.setAttribute('role', 'status');
     if (field.type === 'Select') {
         input.append(...options.map(option => new Option(option.caption)));
     } else if (field.type === 'CheckBox') {
@@ -279,35 +291,34 @@ function makeSetting(key, field) {
         input.maxLength = 96;
     }
     wrap.append(input, field.suffix || '');
-    row.append(field.caption, wrap, feedback);
-    const control = {row, input, options, saved:field.value, saving:false};
-    showSetting(control);
-    input.addEventListener('change', async () => {
-        if (!input.reportValidity() || control.saving) return;
+    row.append(field.caption, wrap);
+    const control = {row, input, options, saved:field.value};
+    showSetting(control, field.value);
+    const stage = () => {
         const value = input.tagName === 'SELECT' ? options[input.selectedIndex]?.value
             : input.type === 'number' ? input.valueAsNumber
             : input.type === 'checkbox' ? input.checked : input.value;
-        if (value === undefined || value === control.saved) return;
-        control.saving = input.disabled = true;
-        feedback.textContent = 'Wird gespeichert …';
-        const state = await run('save', {changes:{[key]:value}}, feedback);
-        control.saving = input.disabled = false;
-        showSetting(control);
-        if (state) {
-            feedback.textContent = 'Gespeichert';
-            feedback.hidden = false;
-        }
-    });
-    input.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && (input.type === 'text' || input.type === 'number')) input.blur();
-    });
+        if (value === control.saved) settingsDraft.delete(key);
+        else settingsDraft.set(key, value);
+        el('settings-feedback').hidden = true;
+        if (key === 'voice_output' && deviceState) renderSettings(deviceState.settings);
+        else updateSettingsButtons();
+    };
+    input.addEventListener('input', stage);
+    input.addEventListener('change', stage);
     return control;
 }
 
-function showSetting({input, options, saved}) {
+function showSetting({input, options}, saved) {
     if (input.tagName === 'SELECT') input.selectedIndex = options.findIndex(option => option.value === saved);
     else if (input.type === 'checkbox') input.checked = saved;
     else input.value = saved;
+}
+
+function updateSettingsButtons() {
+    el('settings-save').disabled = savingSettings || managing || settingsDraft.size === 0;
+    el('settings-cancel').disabled = savingSettings || settingsDraft.size === 0;
+    for (const {row, input} of settingsControls.values()) input.disabled = savingSettings || row.hidden;
 }
 
 function resolveFirmwareInstall(update) {
@@ -394,6 +405,7 @@ function renderManagement(state) {
 async function manage(action, data, feedback) {
     if (!deviceState || managing) return null;
     managing = true;
+    updateSettingsButtons();
     const feedbackElement = el(feedback);
     feedbackElement.textContent = 'Wird ausgeführt …';
     feedbackElement.hidden = false;
@@ -403,6 +415,7 @@ async function manage(action, data, feedback) {
     } finally {
         managing = false;
         renderManagement(deviceState);
+        updateSettingsButtons();
     }
 }
 
@@ -413,6 +426,29 @@ el('settings-copy').addEventListener('submit', event => {
     event.preventDefault();
     const source = Number(el('settings-source').value);
     if (Number.isInteger(source) && source > 0) void manage('copy_settings', {source}, 'settings-copy-feedback');
+});
+el('settings-cancel').addEventListener('click', () => {
+    settingsDraft.clear();
+    el('settings-feedback').hidden = true;
+    if (deviceState) renderSettings(deviceState.settings);
+});
+el('settings-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (savingSettings || managing || !deviceState) return;
+    const changes = Object.fromEntries([...settingsDraft].filter(([key]) => Object.hasOwn(deviceState.settings, key)));
+    if (Object.keys(changes).length === 0 || !event.currentTarget.reportValidity()) return;
+    savingSettings = true;
+    updateSettingsButtons();
+    try {
+        const state = await manage('save', {changes}, 'settings-feedback');
+        if (state) {
+            settingsDraft.clear();
+            renderSettings(state.settings);
+        }
+    } finally {
+        savingSettings = false;
+        updateSettingsButtons();
+    }
 });
 
 el('access-form').addEventListener('submit', async event => {

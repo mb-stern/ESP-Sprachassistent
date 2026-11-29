@@ -263,7 +263,7 @@ class SymconMusikzentrale extends IPSModule
     }
 
     private function StoreMusicServer(string $provider, string $url, string $name, string $token, string $user,
-        string $password, string $previousId = ''): void
+        string $password, string $previousId = '', ?bool $enabled = null): void
     {
         if (!in_array($provider, ['lms', 'plex'], true)) throw new RuntimeException('Bitte Plex oder LMS auswählen.');
         $url = MusicNetwork::endpoint($url);
@@ -280,7 +280,7 @@ class SymconMusikzentrale extends IPSModule
             'token' => $provider === 'plex' ? ($token ?: ($prior['token'] ?? '')) : '',
             'user' => $provider === 'lms' ? ($user ?: ($prior['user'] ?? '')) : '',
             'password' => $provider === 'lms' ? ($password ?: ($prior['password'] ?? '')) : '',
-            'enabled' => $prior['enabled'] ?? $all[$previousId]['enabled'] ?? true];
+            'enabled' => $enabled ?? $prior['enabled'] ?? $all[$previousId]['enabled'] ?? true];
         (new MusicCatalog($this->Network()))->probe($source);
         $players = $this->Attribute('Players');
         if ($moving && isset($all[$previousId])) {
@@ -374,7 +374,7 @@ class SymconMusikzentrale extends IPSModule
     private function ServerListValues(): array
     {
         return array_values(array_map(static fn (array $server): array => [
-            'Ident' => $server['id'], 'Enabled' => $server['enabled'], 'Name' => $server['name'],
+            'Ident' => $server['id'], 'Enabled' => $server['enabled'] ? '☑' : '☐', 'Name' => $server['name'],
             'Provider' => $server['provider'] === 'plex' ? 'Plex' : 'LMS', 'Address' => $server['url'],
             'Connection' => $server['saved'] ? 'Eingerichtet' : 'Einrichtung erforderlich',
             'deletable' => $server['saved'],
@@ -384,7 +384,7 @@ class SymconMusikzentrale extends IPSModule
     private function PlayerListValues(): array
     {
         return array_values(array_map(static fn (array $player): array => [
-            'Ident' => $player['id'], 'Enabled' => $player['allowed'], 'Name' => $player['name'],
+            'Ident' => $player['id'], 'Enabled' => $player['allowed'] ? '☑' : '☐', 'Name' => $player['name'],
             'Provider' => ['sonos' => 'Sonos', 'bose' => 'Bose', 'lms' => 'LMS', 'airplay' => 'AirPlay'][$player['provider']],
             'Model' => ($player['model'] ?? '') ?: '—',
             'Address' => in_array($player['provider'], ['lms', 'airplay'], true) ? $player['url'] : parse_url($player['url'], PHP_URL_HOST),
@@ -419,6 +419,8 @@ class SymconMusikzentrale extends IPSModule
         ] : ['type' => 'Label', 'caption' => $lms ? 'LMS' : 'Plex'];
         return json_encode([
             $form,
+            ...($server !== [] ? [['type' => 'CheckBox', 'name' => 'EditServerEnabled',
+                'caption' => 'Aktiv', 'value' => !$server['saved'] || $server['enabled']]] : []),
             ['type' => 'ValidationTextBox', 'name' => 'EditServerName', 'caption' => 'Name', 'value' => $server['name'] ?? ''],
             ['type' => 'ValidationTextBox', 'name' => 'EditServerAddress', 'caption' => 'Lokale Serveradresse mit Port', 'value' => $server['url'] ?? ''],
             ['type' => 'PasswordTextBox', 'name' => 'EditPlexToken', 'caption' => 'Plex-Token', 'visible' => !$lms, 'value' => ''],
@@ -459,8 +461,16 @@ class SymconMusikzentrale extends IPSModule
             $server = $this->MusicServerRows()[$id] ?? null;
             if ($server === null) return 'Dieser Musikserver ist nicht mehr in der Liste.';
             [$address, $name, $token, $user, $password] = $this->ServerEditValues($json);
+            $previousUser = $this->Attribute('Sources')[$id]['user'] ?? '';
+            if ($address !== null && $server['saved'] && trim($address) === $server['url'] &&
+                trim($name) === $server['name'] && $token === '' && $password === '' &&
+                ($user === '' || $user === $previousUser) && $enabled !== $server['enabled']) {
+                // A change to activation alone does not need a new connection test.
+                $this->SetMusicServerEnabled($id, $enabled);
+                return '';
+            }
             if ($address !== null) {
-                $this->StoreMusicServer($server['provider'], $address, $name, $token, $user, $password, $id);
+                $this->StoreMusicServer($server['provider'], $address, $name, $token, $user, $password, $id, $enabled);
                 return 'Musikserver gespeichert und Verbindung geprüft.';
             }
             if (!$server['saved'] && $enabled) return 'Bitte zuerst den Zugang in dieser Zeile einrichten.';
@@ -482,6 +492,7 @@ class SymconMusikzentrale extends IPSModule
         if ($player !== null) {
             $address['value'] = parse_url($player['url'], PHP_URL_HOST);
             $form = [
+                ['type' => 'CheckBox', 'name' => 'EditPlayerEnabled', 'caption' => 'Aktiv', 'value' => $player['allowed']],
                 ['type' => 'ValidationTextBox', 'name' => 'EditPlayerName', 'caption' => 'Name', 'value' => $player['name']],
                 match ($player['provider']) {
                     'lms' => ['type' => 'Label', 'caption' => 'LMS-Server · ' . $player['url']],
@@ -523,6 +534,7 @@ class SymconMusikzentrale extends IPSModule
                 $targets[$id]['name'] = $name;
                 $targets[$id]['custom_name'] = $name;
             }
+            $targets[$id]['allowed'] = $enabled;
             if ($targets[$id] !== $player) {
                 $this->Store('Players', $targets);
                 $this->PublishMusicConfiguration();
