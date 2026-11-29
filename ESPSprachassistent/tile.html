@@ -381,7 +381,7 @@ function renderTargets(system = '', selected = null) {
     for (const target of state.targets) {
         const key = systemFor(target);
         const source = state.sources.find(item => item.provider === 'lms' && item.url === target.server_url);
-        const label = {esp: 'Dieser ESP', sonos: 'Sonos', bose: target.name,
+        const label = {esp: 'Dieser ESP', sonos: 'Sonos', bose: target.name, airplay: 'AirPlay',
             lms: source ? 'LMS · ' + source.name : 'LMS · ' + target.name}[target.provider];
         systems.set(key, label || target.name);
     }
@@ -462,6 +462,7 @@ function coverImage(src, label) {
 
 function roomDescription(item) {
     const label = outputLabels[item.state] || 'Status unbekannt';
+    if (item.state === 'error' && item.playback_error) return label + ' · ' + item.playback_error;
     const metadataKey = value => value.normalize('NFKC').trim().toLocaleLowerCase('de-CH')
         .replace(/\s*[-–—]\s*/g, ' - ').replace(/\s+/g, ' ');
     const distinct = new Map();
@@ -651,7 +652,7 @@ function renderOutputs(outputs, force = false) {
     list.replaceChildren();
     for (const members of groups) {
         const item = groupPlaybackItem(members);
-        if (!isOngoing(item)) continue;
+        if (!isOngoing(item) && !(item.state === 'error' && item.transport_commands)) continue;
         const row = document.createElement('li');
         row.className = 'room';
         const header = document.createElement('div');
@@ -838,6 +839,7 @@ function appendRoomControls(card, item, {showVolume = true, showTransport = true
         card.append(scope);
     }
     for (const [command, label] of commands) {
+        if (item.transport_commands && !item.transport_commands.includes(command)) continue;
         const control = button(label, async () => {
             if (cardBusy) return;
             const revision = ++playbackRevision;

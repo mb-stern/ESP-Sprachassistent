@@ -1,5 +1,10 @@
 {
-  "elements": [],
+  "elements": [
+    {"type":"ExpansionPanel","caption":"AirPlay · Einzeltest","items":[
+      {"type":"ValidationTextBox","name":"AirPlayAddress","caption":"IPv4-Adresse des AirPlay-Empfängers"},
+      {"type":"ValidationTextBox","name":"AirPlayPython","caption":"Vollständiger Pfad zu Python mit pyatv"}
+    ]}
+  ],
   "actions": [
     {"type":"Button","caption":"Im lokalen Netz suchen","onClick":"echo MUSIKZENTRALE_DiscoverMusic($id);"},
     {"type":"ExpansionPanel","caption":"Musikserver","items":[
@@ -31,6 +36,7 @@
         "form":"return json_decode(MUSIKZENTRALE_PlayerRowForm($id, (string) ($MusicPlayerList['Ident'] ?? '')), true);",
         "onEdit":"echo MUSIKZENTRALE_EditPlayerRow($id, (string) $MusicPlayerList['Ident'], (bool) $MusicPlayerList['Enabled'], json_encode([$MusicPlayerList['EditPlayerName'] ?? null, $MusicPlayerList['EditPlayerAddress'] ?? null]));",
         "onAdd":"echo MUSIKZENTRALE_AddPlayer($id, (string) ($MusicPlayerList['EditPlayerAddress'] ?? ''));"}
-    ]}
+    ]},
+    {"type":"Button","caption":"AirPlay-Empfänger suchen","onClick":"echo MUSIKZENTRALE_DiscoverAirPlay($id);"}
   ]
 }

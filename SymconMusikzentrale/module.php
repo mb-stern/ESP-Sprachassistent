@@ -4,10 +4,12 @@ declare(strict_types=1);
 require_once __DIR__ . '/MusicNetwork.php';
 require_once __DIR__ . '/MusicCatalog.php';
 require_once __DIR__ . '/MusicPlayers.php';
+require_once __DIR__ . '/MusicAirPlay.php';
 
 use SymconMusic\MusicCatalog;
 use SymconMusic\MusicNetwork;
 use SymconMusic\MusicPlayers;
+use SymconMusic\MusicAirPlay;
 
 class SymconMusikzentrale extends IPSModule
 {
@@ -21,6 +23,8 @@ class SymconMusikzentrale extends IPSModule
     public function Create()
     {
         parent::Create();
+        $this->RegisterPropertyString('AirPlayPython', '');
+        $this->RegisterPropertyString('AirPlayAddress', '');
         foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SonosSatellites'] as $attribute) {
             $this->RegisterAttributeString($attribute, '{}');
         }
@@ -66,7 +70,70 @@ class SymconMusikzentrale extends IPSModule
 
     private function Players(): array
     {
-        return array_diff_key($this->Attribute('Players'), $this->Attribute('SonosSatellites'));
+        $players = array_diff_key($this->Attribute('Players'), $this->Attribute('SonosSatellites'));
+        $address = trim($this->ReadPropertyString('AirPlayAddress'));
+        return array_filter($players, fn ($row) => $row['provider'] !== 'airplay' ||
+            ($row['url'] === $address && trim($this->ReadPropertyString('AirPlayPython')) !== ''));
+    }
+
+    protected function AirPlay(string $action, array $data): array
+    {
+        if ($action === 'status' && (int) $this->GetBuffer('AirPlayRetryAfter') > time()) {
+            return ['state' => 'unavailable'];
+        }
+        try {
+            $result = (new MusicAirPlay($this->Network(), $this->InstanceID,
+                trim($this->ReadPropertyString('AirPlayPython'))))->call($action, $data);
+            $this->SetBuffer('AirPlayRetryAfter', '');
+            return $result;
+        } catch (RuntimeException $error) {
+            if ($action === 'status') $this->SetBuffer('AirPlayRetryAfter', (string) (time() + 12));
+            throw $error;
+        }
+    }
+
+    public function DiscoverAirPlay(): string
+    {
+        try {
+            $address = trim($this->ReadPropertyString('AirPlayAddress'));
+            if (!MusicNetwork::isLocalIp($address)) throw new RuntimeException('Lokale IPv4-Adresse des AirPlay-Empfängers eintragen.');
+            $reply = $this->AirPlay('discover', ['address' => $address]);
+            $players = $this->Attribute('Players');
+            $found = 0;
+            foreach ($reply['outputs'] ?? [] as $output) {
+                if (($output['address'] ?? '') !== $address || !is_string($output['id'] ?? null) ||
+                    !is_string($output['name'] ?? null)) continue;
+                $id = MusicPlayers::id('airplay', $output['id']);
+                $this->RememberPlayer($players, ['id' => $id, 'provider' => 'airplay',
+                    'uid' => $output['id'], 'url' => $address, 'name' => $output['name']]);
+                $this->QueuePlaybackRefresh($id);
+                $found++;
+            }
+            if ($found === 0) return 'An dieser Adresse wurde kein AirPlay-Audioempfänger gefunden.';
+            $players = array_filter($players, static fn ($row) =>
+                $row['provider'] !== 'airplay' || $row['url'] !== $address || $row['id'] === $id);
+            $this->Store('Players', $players);
+            $this->RefreshMusicLists();
+            $this->PublishMusicConfiguration();
+            return 'AirPlay-Empfänger gefunden.';
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+    }
+
+    private function AirPlayTarget(array $target, string $action, array $data = []): array
+    {
+        if (in_array($action, ['play', 'start', 'next', 'previous'], true)) {
+            $players = $this->Players();
+            foreach ($players as $player) {
+                if ($player['provider'] !== 'sonos' || parse_url($player['url'], PHP_URL_HOST) !== $target['url']) continue;
+                $volume = (new MusicPlayers($this->Network()))->readVolume($player, []);
+                if ($volume === null) throw new RuntimeException('Die aktuelle Sonos-Lautstärke konnte nicht gelesen werden.');
+                $data['initial_volume'] = $volume;
+                break;
+            }
+        }
+        return $this->AirPlay($action, ['recipient' => $target['uid'], 'address' => $target['url']] + $data);
     }
 
     private function BufferArray(string $name): array
@@ -327,8 +394,8 @@ class SymconMusikzentrale extends IPSModule
     {
         return array_values(array_map(static fn (array $player): array => [
             'Ident' => $player['id'], 'Enabled' => $player['allowed'], 'Name' => $player['name'],
-            'Provider' => ['sonos' => 'Sonos', 'bose' => 'Bose', 'lms' => 'LMS'][$player['provider']],
-            'Address' => $player['provider'] === 'lms' ? $player['url'] : parse_url($player['url'], PHP_URL_HOST),
+            'Provider' => ['sonos' => 'Sonos', 'bose' => 'Bose', 'lms' => 'LMS', 'airplay' => 'AirPlay'][$player['provider']],
+            'Address' => in_array($player['provider'], ['lms', 'airplay'], true) ? $player['url'] : parse_url($player['url'], PHP_URL_HOST),
         ], $this->Players()));
     }
 
@@ -424,7 +491,11 @@ class SymconMusikzentrale extends IPSModule
             $address['value'] = parse_url($player['url'], PHP_URL_HOST);
             $form = [
                 ['type' => 'ValidationTextBox', 'name' => 'EditPlayerName', 'caption' => 'Name', 'value' => $player['name']],
-                $player['provider'] === 'lms' ? ['type' => 'Label', 'caption' => 'LMS-Server · ' . $player['url']] : $address,
+                match ($player['provider']) {
+                    'lms' => ['type' => 'Label', 'caption' => 'LMS-Server · ' . $player['url']],
+                    'airplay' => ['type' => 'Label', 'caption' => 'AirPlay · ' . $player['url']],
+                    default => $address,
+                },
             ];
         }
         return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -447,7 +518,7 @@ class SymconMusikzentrale extends IPSModule
             }
             $name = trim($name);
             $player = $targets[$id];
-            if ($player['provider'] !== 'lms') {
+            if (!in_array($player['provider'], ['lms', 'airplay'], true)) {
                 if (!is_string($address) || !MusicNetwork::isLocalIp(trim($address))) return 'Bitte eine lokale IPv4-Adresse eingeben.';
                 $address = trim($address);
                 if ($address !== parse_url($player['url'], PHP_URL_HOST)) {
@@ -646,7 +717,9 @@ class SymconMusikzentrale extends IPSModule
                     break;
                 }
             }
-            $status = $api->status($target, $this->Server($target), $reader);
+            $status = $target['provider'] === 'airplay'
+                ? $this->AirPlayTarget($target, 'status') + ['transport_commands' => ['start', 'stop', 'previous', 'next']]
+                : $api->status($target, $this->Server($target), $reader);
             if ($target['provider'] === 'sonos') {
                 $status['state'] = $this->SonosPlaybackState($coordinator, $status['state']);
                 if (!isset($status['volume']) && isset($last[$id]['volume'])) $status['volume'] = $last[$id]['volume'];
@@ -679,7 +752,8 @@ class SymconMusikzentrale extends IPSModule
             $allowedGroup = $members !== [] && count(array_diff($members, array_keys(array_filter($targets, static fn ($t) => $t['allowed'])))) === 0;
             $row += $status + [
                 'status_known' => $status['state'] !== 'unavailable', 'stale' => false,
-                'group_id' => $coordinator, 'members' => $members, 'group_size' => count($members),
+                'group_id' => $target['provider'] === 'airplay' ? '' : $coordinator,
+                'members' => $members, 'group_size' => count($members),
                 'grouped' => count($members) > 1, 'group_volume_sync' => $allowedGroup,
                 'card_transport' => $allowedGroup && $id === $coordinator,
             ];
@@ -828,7 +902,7 @@ class SymconMusikzentrale extends IPSModule
         $result = [];
         $fields = array_fill_keys(['target_id', 'target_name', 'allowed', 'state', 'title', 'album', 'artist',
             'station', 'radio_text', 'volume', 'volume_max', 'status_known', 'stale', 'group_id', 'group_size',
-            'grouped', 'group_volume_sync', 'card_transport'], true);
+            'grouped', 'group_volume_sync', 'card_transport', 'transport_commands', 'playback_error'], true);
         foreach ($targets as $id => $target) {
             if (!$target['allowed'] || !isset($snapshot[$id])) continue;
             $row = $snapshot[$id];
@@ -855,11 +929,18 @@ class SymconMusikzentrale extends IPSModule
         $source = $this->Server($target);
         $headers = [];
         foreach ($this->Sources() as $server) {
-            if (($server['provider'] ?? '') !== 'plex' || empty($server['token']) ||
+            if (!in_array($server['provider'], ['lms', 'plex'], true) ||
+                parse_url($stored['url'], PHP_URL_SCHEME) !== parse_url($server['url'], PHP_URL_SCHEME) ||
                 parse_url($stored['url'], PHP_URL_HOST) !== parse_url($server['url'], PHP_URL_HOST) ||
                 parse_url($stored['url'], PHP_URL_PORT) !== parse_url($server['url'], PHP_URL_PORT)) continue;
-            $headers[] = 'X-Plex-Token: ' . $server['token'];
-            break;
+            if ($server['provider'] === 'plex' && !empty($server['token'])) {
+                $headers[] = 'X-Plex-Token: ' . $server['token'];
+                break;
+            }
+            if ($server['provider'] === 'lms' && $target['provider'] === 'airplay') {
+                $source = $server;
+                break;
+            }
         }
         $reply = $this->Network()->request($stored['url'], null, $headers, $source, 1900, 524288);
         $image = $reply['body'];
@@ -1015,12 +1096,13 @@ class SymconMusikzentrale extends IPSModule
         $targetIds = self::Ids($input['target_ids'] ?? null, $targets);
         $outputs = array_map(fn ($id) => $this->Player($targets, $id), $targetIds);
         $master = $outputs[0];
-        if (count($outputs) > 1 && ($master['provider'] === 'bose' ||
+        if (count($outputs) > 1 && (in_array($master['provider'], ['bose', 'airplay'], true) ||
             array_filter($outputs, static fn ($row) => $row['provider'] !== $master['provider'] ||
                 ($row['provider'] === 'lms' && $row['url'] !== $master['url'])))) {
-            throw new RuntimeException('Bitte Player desselben Systems oder ein einzelnes Bose-Gerät wählen.');
+            throw new RuntimeException('Bitte Player desselben Systems oder ein einzelnes Bose- oder AirPlay-Gerät wählen.');
         }
-        if ($source['provider'] === 'lms' && ($source['user'] ?? '') !== '' && ($master['source_id'] ?? '') !== $source['id']) {
+        if ($source['provider'] === 'lms' && ($source['user'] ?? '') !== '' && $master['provider'] !== 'airplay' &&
+            ($master['source_id'] ?? '') !== $source['id']) {
             throw new RuntimeException('Für geschützte LMS-Dateien bitte einen Player dieses LMS auswählen.');
         }
         $id = self::Text($input['id'] ?? null);
@@ -1028,6 +1110,23 @@ class SymconMusikzentrale extends IPSModule
         if ($master['provider'] === 'bose' && array_filter($items, static fn ($i) => !str_starts_with($i['url'], 'http://'))) {
             throw new RuntimeException('Diese Bose-Schnittstelle benötigt eine direkte HTTP-Quelle.');
         }
+        if ($master['provider'] === 'airplay') {
+            $credentials = array_intersect_key($source, array_flip(['provider', 'url', 'user', 'password', 'token']));
+            $this->AirPlayTarget($master, 'play', ['tracks' => $items, 'source' => $credentials]);
+        } else {
+            $master = $this->PlayExistingOutputs($outputs, $targetIds, $targets, $source, $items, $api);
+        }
+        if ($kind === 'station') $this->Store('LastRadio', ['id' => $id, 'kind' => $kind, 'source_id' => $source['id'], 'target_ids' => $targetIds]);
+        $selection = $this->Attribute('Selection');
+        $selection['targets'] = $targetIds;
+        $this->Store('Selection', $selection);
+        $this->QueuePlaybackRefresh($master['id']);
+        return ['target_id' => $master['id']];
+    }
+
+    private function PlayExistingOutputs(array $outputs, array $targetIds, array $targets, array $source, array $items, MusicPlayers $api): array
+    {
+        $master = $outputs[0];
         $previous = [];
         $sonosGroups = $master['provider'] === 'sonos' ? $api->sonosGroups($master) : null;
         foreach ($outputs as $target) {
@@ -1069,12 +1168,7 @@ class SymconMusikzentrale extends IPSModule
             $queues[$master['id']] = ['items' => $items, 'index' => 0, 'at_end' => false, 'started' => time()];
             $this->StoreBuffer('QueueBose', $queues);
         }
-        if ($kind === 'station') $this->Store('LastRadio', ['id' => $id, 'kind' => $kind, 'source_id' => $source['id'], 'target_ids' => $targetIds]);
-        $selection = $this->Attribute('Selection');
-        $selection['targets'] = $targetIds;
-        $this->Store('Selection', $selection);
-        $this->QueuePlaybackRefresh($master['id']);
-        return ['target_id' => $master['id']];
+        return $master;
     }
 
     public function PlayRadio(): void
@@ -1283,7 +1377,8 @@ class SymconMusikzentrale extends IPSModule
             case 'volume':
                 $target = $this->Player($targets, self::Text($input['target_id'] ?? null));
                 $level = self::Level($input['volume'] ?? null);
-                $api->volume($target, $this->Server($target), $level);
+                if ($target['provider'] === 'airplay') $this->AirPlayTarget($target, 'volume', ['volume' => $level]);
+                else $api->volume($target, $this->Server($target), $level);
                 $this->RememberVolume($target['id'], $level);
                 return ['volume' => $level, 'outputs' => $this->Outputs($targets)];
             case 'control':
@@ -1299,7 +1394,9 @@ class SymconMusikzentrale extends IPSModule
                     throw new RuntimeException('Dieser Befehl betrifft die ganze Gruppe.');
                 }
                 $skip = in_array($command, ['next', 'previous'], true);
-                if ($target['provider'] !== 'bose' || !$skip ||
+                if ($target['provider'] === 'airplay') {
+                    $this->AirPlayTarget($target, $command);
+                } elseif ($target['provider'] !== 'bose' || !$skip ||
                     !$this->SkipBose($target['id'], $command === 'next' ? 1 : -1)) {
                     $api->transport($coordinator, $this->Server($coordinator), $command);
                 }
@@ -1322,7 +1419,9 @@ class SymconMusikzentrale extends IPSModule
             case 'group_volume':
             case 'group_sync_volume':
                 $target = $this->Player($targets, self::Text($input['target_id'] ?? null));
-                if ($target['provider'] === 'bose') throw new RuntimeException('Gruppierung steht für Sonos und LMS zur Verfügung.');
+                if (in_array($target['provider'], ['bose', 'airplay'], true)) {
+                    throw new RuntimeException('Gruppierung steht für Sonos und LMS zur Verfügung.');
+                }
                 $topology = $target['provider'] === 'sonos' ? $api->sonosGroups($target) : null;
                 [$master, $members] = $this->Group($target, $targets, self::Ids($input['expected_members'] ?? null, $targets), $topology);
                 if ($action === 'group_join' || $action === 'group_leave') {

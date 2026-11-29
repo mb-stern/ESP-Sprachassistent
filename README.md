@@ -22,7 +22,7 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 ## Symcon-Modul installieren
 
-In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.50 aktualisieren.
+In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. **Auf Aktualisierung prüfen** und auf Modul 0.2.51 aktualisieren.
 
 In der **Gerätekonfiguration** eines gekoppelten ESP unter **Einstellungen von ESP übernehmen** einen anderen ESP auswählen. Die Übernahme kopiert gemeinsame Einstellungen wie Stimme, Zeitzone, Mikrofon und Weckwort. Gerätename, Raum, Sprachausgabe und Zugangsdaten stammen weiterhin vom jeweiligen ESP. In der Visualisierung ist die Auswahl für Symcon-Administratoren verfügbar.
 
@@ -46,6 +46,16 @@ Gekoppelte ESPs verwenden die Musikzentrale für Musik-Sprachbefehle. Die Musikz
 Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstatus. Unter **Firmware-Update** kannst du reguläre Updates und Nextcloud-Testversionen prüfen und installieren. Der reguläre Kanal ist in der Firmware fest auf GitHub eingestellt. Für Testversionen kannst du einen optionalen HTTPS-Freigabelink zum Ordner oder die direkte Adresse zu `ota-test.json` eintragen. Unter **Nextcloud-Diagnose** kannst du eine separate Freigabe für Diagnose-Uploads hinterlegen.
 
 Jeder gekoppelte ESP stellt automatisch eine eigene Gerätekachel bereit. In der **Gerätekonfiguration** werden Änderungen direkt übernommen. **Firmware-Update** prüft und installiert reguläre Updates und Testversionen und zeigt den Fortschritt. Verbindungsstatus und Weckwortprüfungen aktualisieren sich automatisch. Als Symcon-Administrator kannst du in der Kachel auch neue Zugangsdaten und optionale Nextcloud-Freigaben eintragen. Zum Bearbeiten werden leere Felder angezeigt.
+
+## AirPlay-Einzeltest
+
+Die Musikzentrale kann einen AirPlay-Audioempfänger direkt ansprechen. Sie startet dazu ihren lokalen Sender auf dem Symcon-Server. Die Audio-URLs kommen aus den bereits eingerichteten Musikquellen.
+
+Auf dem Symcon-Server braucht es eine Python-Umgebung mit den Paketen aus `SymconMusikzentrale/airplay-requirements.txt`. In derselben Umgebung `python -m pip install -r airplay-requirements.txt` ausführen. In der Musikzentrale unter **AirPlay · Einzeltest** den vollständigen Pfad zu diesem Python und die IPv4-Adresse des Empfängers eintragen und übernehmen. Danach **AirPlay-Empfänger suchen** wählen. In der Musikkachel unter **Ausgabe** das System **AirPlay** und den gefundenen Empfänger wählen.
+
+Der Einzeltest überträgt Musik an einen Empfänger und zeigt die vom Modul gestartete Wiedergabe. Die Kachel bietet Start, Stopp, Titelwechsel und Lautstärke. Der erste Live-Test verwendete einen LMS-MP3-Titel auf Sonos Büro. Mehrraum-Wiedergabe und die Statusabfrage fremder Apple-TV-Apps sind spätere Ausbaustufen.
+
+Bei Musik aus LMS und Plex sendet die Musikzentrale das Albumcover aus der Musikkachel als JPEG an AirPlay-Empfänger, die Cover-Metadaten unterstützen. Fehlt das Bild oder antwortet der Musikserver beim Bildabruf zu spät, läuft der Titel ohne Cover.
 
 ## Bedienung
 
