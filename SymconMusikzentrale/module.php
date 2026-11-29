@@ -969,17 +969,48 @@ class SymconMusikzentrale extends IPSModule
         return $text;
     }
 
+    private function SonosAirPlaySessions(array $targets, array $snapshot): array
+    {
+        $senders = [];
+        foreach ($targets as $id => $target) {
+            if ($target['allowed'] && $target['provider'] === 'airplay' && ($snapshot[$id]['status_known'] ?? false) &&
+                ($snapshot[$id]['playback_source'] ?? '') === 'airplay' &&
+                in_array($snapshot[$id]['state'], ['playing', 'buffering', 'paused'], true)) {
+                $senders[$target['url']] = $id;
+            }
+        }
+        $sessions = [];
+        foreach ($targets as $id => $target) {
+            if (!$target['allowed'] || $target['provider'] !== 'sonos' || !isset($snapshot[$id])) continue;
+            $row = $snapshot[$id];
+            $sender = $senders[parse_url($target['url'], PHP_URL_HOST)] ?? null;
+            if ($sender === null || ($row['grouped'] ?? false)) continue;
+            // Keep an unrelated Sonos playback visible when a sender status is still cached.
+            if (($row['playback_source'] ?? '') === 'airplay' ||
+                in_array($row['state'], ['stopped', 'unavailable'], true)) {
+                $sessions[$id] = $sender;
+            }
+        }
+        return $sessions;
+    }
+
     private function Outputs(array $targets): array
     {
         $snapshot = $this->Snapshot();
         $references = $this->BufferArray('CoverReferences');
         $result = [];
-        $airPlayAddresses = [];
-        foreach ($targets as $id => $target) {
-            if ($target['allowed'] && $target['provider'] === 'airplay' &&
-                in_array($snapshot[$id]['state'] ?? '', ['playing', 'buffering'], true)) {
-                $airPlayAddresses[$target['url']] = true;
-            }
+        foreach ($this->SonosAirPlaySessions($targets, $snapshot) as $id => $sender) {
+            $row = $snapshot[$id];
+            $stream = $snapshot[$sender];
+            $metadata = array_fill_keys(self::PLAYBACK_METADATA, true);
+            if (($row['playback_source'] ?? '') !== 'airplay') $row = array_diff_key($row, $metadata);
+            $row = array_filter(array_intersect_key($stream, $metadata), static fn ($value) => is_string($value) && $value !== '') + $row;
+            if (($stream['cover_url'] ?? '') !== '') $row['cover_target'] = $sender;
+            $row['state'] = $stream['state'] === 'buffering' && $row['state'] === 'playing' ? 'playing' : $stream['state'];
+            $row['status_known'] = true;
+            $row['transport_commands'] = $stream['transport_commands'];
+            $snapshot[$id] = $row;
+            unset($snapshot[$sender]);
         }
         $fields = array_fill_keys(['target_id', 'target_name', 'allowed', 'state', 'title', 'album', 'artist',
             'station', 'radio_text', 'volume', 'volume_max', 'status_known', 'stale', 'group_id', 'group_size',
@@ -987,15 +1018,13 @@ class SymconMusikzentrale extends IPSModule
         foreach ($targets as $id => $target) {
             if (!$target['allowed'] || !isset($snapshot[$id])) continue;
             $row = $snapshot[$id];
-            if ($target['provider'] === 'sonos' && ($row['playback_source'] ?? '') === 'airplay' &&
-                !($row['grouped'] ?? false) && isset($airPlayAddresses[parse_url($target['url'], PHP_URL_HOST)])) continue;
             $item = array_intersect_key($row, $fields);
             if (!empty($item['radio_text'])) {
                 $item['radio_text'] = self::DistinctRadioText($item);
             }
             if (($row['cover_url'] ?? '') !== '') {
                 $ref = hash('sha256', $id . '|' . $row['cover_url']);
-                $references[$ref] = ['target' => $id, 'url' => $row['cover_url']];
+                $references[$ref] = ['target' => $row['cover_target'] ?? $id, 'url' => $row['cover_url']];
                 $item['cover'] = $ref;
             }
             $result[] = $item;
@@ -1500,6 +1529,8 @@ class SymconMusikzentrale extends IPSModule
                         $this->StoreBuffer('PlaybackRefresh', array_values(array_diff($pending, [$target['id']])));
                     }
                     $this->ReadPlayer($target, $targets);
+                    $sender = $this->SonosAirPlaySessions($targets, $this->Snapshot())[$target['id']] ?? null;
+                    if ($sender !== null) $this->ReadPlayer($targets[$sender], $targets);
                 }
                 return ['outputs' => $this->Outputs($targets), 'complete' => true];
             case 'sources':
@@ -1550,6 +1581,19 @@ class SymconMusikzentrale extends IPSModule
                     throw new RuntimeException('Dieser Befehl betrifft die ganze Gruppe.');
                 }
                 $skip = in_array($command, ['next', 'previous'], true);
+                if ($target['provider'] === 'sonos' && count($members) === 1) {
+                    $sender = $this->SonosAirPlaySessions($targets, $this->Snapshot())[$target['id']] ?? null;
+                    if ($sender !== null) {
+                        $this->AirPlayTarget($targets[$sender], $command);
+                        if ($skip) {
+                            $this->QueuePlaybackRefresh($sender);
+                            return ['target_id' => $target['id']];
+                        }
+                        $this->ReadPlayer($targets[$sender], $targets);
+                        if ($command === 'stop') $this->ReadPlayer($target, $targets);
+                        return ['target_id' => $target['id'], 'outputs' => $this->Outputs($targets)];
+                    }
+                }
                 if ($target['provider'] === 'airplay') {
                     $pending = $this->BufferArray('PendingAirPlay');
                     if (($pending['request']['target_ids'][0] ?? '') === $id) {
