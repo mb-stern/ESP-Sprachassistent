@@ -5,11 +5,13 @@ require_once __DIR__ . '/MusicNetwork.php';
 require_once __DIR__ . '/MusicCatalog.php';
 require_once __DIR__ . '/MusicPlayers.php';
 require_once __DIR__ . '/MusicAirPlay.php';
+require_once __DIR__ . '/AppleTvPlayback.php';
 
 use SymconMusic\MusicCatalog;
 use SymconMusic\MusicNetwork;
 use SymconMusic\MusicPlayers;
 use SymconMusic\MusicAirPlay;
+use SymconMusic\AppleTvPlayback;
 
 class SymconMusikzentrale extends IPSModule
 {
@@ -23,7 +25,6 @@ class SymconMusikzentrale extends IPSModule
     public function Create()
     {
         parent::Create();
-        $this->RegisterPropertyString('AirPlayPython', '');
         foreach (['MusicServerList', 'MusicPlayerList'] as $property) {
             $this->RegisterPropertyString($property, '[]');
             $this->RegisterAttributeString('Applied' . $property, '');
@@ -33,7 +34,6 @@ class SymconMusikzentrale extends IPSModule
         }
         $this->RegisterTimer('MusicStatus', 0, 'MUSIKZENTRALE_UpdatePlayback($_IPS["TARGET"]);');
         $this->RegisterTimer('SpeechTargetsSync', 0, 'MUSIKZENTRALE_SyncSpeechTargets($_IPS["TARGET"]);');
-        $this->RegisterTimer('AirPlayStart', 0, 'MUSIKZENTRALE_StartPendingAirPlay($_IPS["TARGET"]);');
     }
 
     public function ApplyChanges()
@@ -107,18 +107,14 @@ class SymconMusikzentrale extends IPSModule
 
     protected function AirPlay(string $action, array $data): array
     {
-        return (new MusicAirPlay($this->Network(), $this->InstanceID,
-            trim($this->ReadPropertyString('AirPlayPython'))))->call($action, $data);
-    }
-
-    protected function PrepareAirPlay(bool $retry): bool
-    {
-        return (new MusicAirPlay($this->Network(), $this->InstanceID,
-            trim($this->ReadPropertyString('AirPlayPython'))))->prepare($retry);
+        return (new MusicAirPlay($this->Network(), $this->InstanceID))->call($action, $data);
     }
 
     private function AirPlayTarget(array $target, string $action, array $data = []): array
     {
+        if (AppleTvPlayback::supports($target) && !in_array($action, ['pair_begin', 'pair_finish'], true)) {
+            return $this->AppleTv()->call($target, $action, $data);
+        }
         if ($action === 'play') $data['sonos'] = str_starts_with(strtolower($target['model'] ?? ''), 'sonos');
         if (in_array($action, ['play', 'start', 'next', 'previous'], true)) {
             $players = $this->Players();
@@ -132,6 +128,17 @@ class SymconMusikzentrale extends IPSModule
             }
         }
         return $this->AirPlay($action, ['recipient' => $target['uid'], 'address' => $target['url']] + $data);
+    }
+
+    protected function AppleTv(): AppleTvPlayback
+    {
+        return new AppleTvPlayback($this->InstanceID);
+    }
+
+    public function RunAppleTvPlayback(): void
+    {
+        if (IPS_GetKernelRunlevel() !== KR_READY || !$this->Primary()) return;
+        $this->AppleTv()->run(fn (string $id) => $this->Sources()[$id] ?? []);
     }
 
     private function BufferArray(string $name): array
@@ -269,12 +276,7 @@ class SymconMusikzentrale extends IPSModule
             if ($newAirPlay > 0) $found[] = $newAirPlay . ($newAirPlay === 1 ? ' neuer AirPlay-Empfänger' : ' neue AirPlay-Empfänger');
             $summary = $found === [] ? 'Keine neuen Musikserver oder Player gefunden.'
                 : implode(', ', $found) . ' gefunden.';
-            if ($airPlay === []) return $summary;
-            try {
-                return $this->PrepareAirPlay(true) ? $summary : $summary . ' AirPlay wird eingerichtet.';
-            } catch (RuntimeException $error) {
-                return $summary . ' ' . $error->getMessage();
-            }
+            return $summary;
         } catch (RuntimeException $error) {
             return $error->getMessage();
         }
@@ -509,9 +511,6 @@ class SymconMusikzentrale extends IPSModule
         $this->UpdateFormField('AirPlayPairPin', 'value', '');
         try {
             $player = $this->PairableAppleTVs()[$id] ?? throw new RuntimeException('Bitte ein freigegebenes Apple TV wählen.');
-            if (!$this->PrepareAirPlay(true)) {
-                throw new RuntimeException('AirPlay wird eingerichtet. Danach nochmals «PIN anzeigen» wählen.');
-            }
             $this->AirPlayTarget($player, 'pair_begin');
             $message = 'Den Code auf dem Apple TV ablesen und hier eingeben.';
         } catch (RuntimeException $error) {
@@ -1276,29 +1275,16 @@ class SymconMusikzentrale extends IPSModule
             throw new RuntimeException('Für geschützte LMS-Dateien bitte einen Player dieses LMS auswählen.');
         }
         $id = self::Text($input['id'] ?? null);
-        if ($master['provider'] === 'airplay') {
-            $this->StoreBuffer('AirPlayStartError', []);
-            if (!$this->PrepareAirPlay(true)) {
-                $request = ['source_id' => $source['id'], 'kind' => $kind, 'id' => $id, 'target_ids' => $targetIds,
-                    'shuffle' => ($input['shuffle'] ?? false) === true];
-                $this->StoreBuffer('PendingAirPlay', ['request' => $request, 'until' => time() + MusicAirPlay::SETUP_SECONDS]);
-                $this->SetTimerInterval('AirPlayStart', 1000);
-                $this->ReadPlayer($master, $targets);
-                $this->PublishPlayback($targets);
-                return ['target_id' => $master['id']];
-            }
-        }
         $items = $catalog->playbackItems($source, $kind, $id, ($input['shuffle'] ?? false) === true);
         if ($master['provider'] === 'bose' && array_filter($items, static fn ($i) => !str_starts_with($i['url'], 'http://'))) {
             throw new RuntimeException('Diese Bose-Schnittstelle benötigt eine direkte HTTP-Quelle.');
         }
         if ($master['provider'] === 'airplay') {
             $credentials = array_intersect_key($source, array_flip(['provider', 'url', 'user', 'password', 'token']));
-            $this->AirPlayTarget($master, 'play', ['tracks' => $items, 'source' => $credentials]);
+            $this->AirPlayTarget($master, 'play', ['tracks' => $items, 'source' => $credentials, 'source_id' => $source['id']]);
         } else {
             $master = $this->PlayExistingOutputs($outputs, $targetIds, $targets, $source, $items, $api);
         }
-        $this->CancelPendingAirPlay();
         if ($kind === 'station') $this->Store('LastRadio', ['id' => $id, 'kind' => $kind, 'source_id' => $source['id'], 'target_ids' => $targetIds]);
         $selection = $this->Attribute('Selection');
         $selection['targets'] = $targetIds;
@@ -1309,60 +1295,9 @@ class SymconMusikzentrale extends IPSModule
 
     private function AirPlayStatus(array $target): array
     {
-        $pending = $this->BufferArray('PendingAirPlay');
-        if (($pending['request']['target_ids'][0] ?? '') === $target['id']) {
-            return ['state' => 'buffering', 'title' => 'AirPlay wird eingerichtet', 'transport_commands' => ['stop']];
-        }
-        $failure = $this->BufferArray('AirPlayStartError');
-        if (($failure['target'] ?? '') === $target['id'] && ($failure['until'] ?? 0) > time()) {
-            return ['state' => 'error', 'playback_error' => $failure['message'], 'transport_commands' => []];
-        }
         return $this->AirPlayTarget($target, 'status') + [
             'transport_commands' => ['start', 'pause', 'stop', 'previous', 'next'], 'playback_source' => 'airplay',
         ];
-    }
-
-    private function CancelPendingAirPlay(): void
-    {
-        if ($this->BufferArray('PendingAirPlay') === []) return;
-        $this->StoreBuffer('PendingAirPlay', []);
-        $this->SetTimerInterval('AirPlayStart', 0);
-    }
-
-    public function StartPendingAirPlay(): void
-    {
-        if (IPS_GetKernelRunlevel() !== KR_READY || !$this->Primary()) {
-            $this->CancelPendingAirPlay();
-            return;
-        }
-        $pending = $this->BufferArray('PendingAirPlay');
-        if ($pending === []) {
-            $this->SetTimerInterval('AirPlayStart', 0);
-            return;
-        }
-        $request = $pending['request'];
-        $id = $request['target_ids'][0];
-        $targets = $this->Players();
-        $guard = 'SymconMusicAirPlayStart' . $this->InstanceID;
-        if (!IPS_SemaphoreEnter($guard, 0)) return;
-        try {
-            if ($pending['until'] < time()) throw new RuntimeException('Die AirPlay-Einrichtung hat zu lange gedauert.');
-            $target = $this->Player($targets, $id);
-            if (!$this->PrepareAirPlay(false)) return;
-            if ($this->BufferArray('PendingAirPlay') !== $pending) return;
-            $this->CancelPendingAirPlay();
-            $network = $this->Network();
-            $this->PlaySelection($request, $this->Sources(), $targets, new MusicCatalog($network), new MusicPlayers($network));
-        } catch (RuntimeException $error) {
-            $current = $this->BufferArray('PendingAirPlay');
-            if ($current !== [] && $current !== $pending) return;
-            $this->CancelPendingAirPlay();
-            $this->StoreBuffer('AirPlayStartError', ['target' => $id, 'message' => $error->getMessage(), 'until' => time() + 45]);
-        } finally {
-            IPS_SemaphoreLeave($guard);
-        }
-        if (isset($target)) $this->ReadPlayer($target, $targets);
-        $this->PublishPlayback($targets);
     }
 
     private function PlayExistingOutputs(array $outputs, array $targetIds, array $targets, array $source, array $items, MusicPlayers $api): array
@@ -1651,13 +1586,7 @@ class SymconMusikzentrale extends IPSModule
                     }
                 }
                 if ($target['provider'] === 'airplay') {
-                    $pending = $this->BufferArray('PendingAirPlay');
-                    if (($pending['request']['target_ids'][0] ?? '') === $id) {
-                        if ($command !== 'stop') throw new RuntimeException('AirPlay wird eingerichtet.');
-                        $this->CancelPendingAirPlay();
-                    } else {
-                        $this->AirPlayTarget($target, $command);
-                    }
+                    $this->AirPlayTarget($target, $command);
                 } elseif ($target['provider'] !== 'bose' || !$skip ||
                     !$this->SkipBose($target['id'], $command === 'next' ? 1 : -1)) {
                     $api->transport($coordinator, $this->Server($coordinator), $command);

@@ -10,10 +10,13 @@ import json
 from pathlib import Path
 import secrets
 import struct
+import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
+
+sys.path.insert(0, str(Path(sys.prefix) / 'site'))
 
 from aiohttp import BasicAuth, ClientError, ClientSession, ClientTimeout, web
 from PIL import Image

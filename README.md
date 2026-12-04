@@ -51,13 +51,13 @@ Jeder gekoppelte ESP stellt automatisch eine eigene Gerätekachel bereit. In der
 
 **Im lokalen Netz suchen** erkennt AirPlay-Audioempfänger per Bonjour. Gefundene Geräte werden in der Playerliste aktiviert und erscheinen in der Musikkachel unter **Ausgabe → AirPlay**. Bereits gespeicherte Namen und Freigaben werden beim erneuten Suchen übernommen. Die Audio-URLs kommen aus den bereits eingerichteten Musikquellen.
 
-Auf Windows x64 richtet die Musikzentrale den AirPlay-Sender bei der ersten LAN-Suche mit AirPlay-Treffern im Hintergrund ein. Dazu lädt sie die Python-Laufzeit von python.org und die benötigten Pakete von PyPI und prüft die hinterlegten SHA-256-Prüfsummen. Die Dateien liegen im Symcon-Datenverzeichnis. Ein während der Einrichtung gewählter Titel startet automatisch, sobald der Sender bereit ist. Der erste Download benötigt Internetzugang.
-
-Auf anderen Plattformen nutzt die Musikzentrale eine vorhandene Python-Umgebung mit den Paketen aus `SymconMusikzentrale/airplay-requirements.txt`. Sie sucht im Suchpfad des Symcon-Dienstes und in `data/airplay-python` im Symcon-Verzeichnis.
+Die Musikzentrale liefert AirPlay für Windows x64 sowie Linux x64 und ARM64 (glibc ab 2.28) in `libs/airplay` mit. Beim ersten Gebrauch entpackt Symcon das passende Paket ins eigene Datenverzeichnis. Dafür sind keine Internetverbindung, keine Python-Installation und kein separater Dienst nötig.
 
 Pro Wiedergabe lässt sich ein AirPlay-Empfänger wählen. Die Kachel bietet Start, Stopp, Titelwechsel und Lautstärke für die von der Musikzentrale gestartete Wiedergabe. Manche Empfänger verlangen vor der ersten Wiedergabe eine Kopplung. Der erste Live-Test verwendete einen LMS-MP3-Titel auf Sonos Büro.
 
 Bei Musik aus LMS und Plex sendet die Musikzentrale das Albumcover aus der Musikkachel als JPEG an AirPlay-Empfänger, die Cover-Metadaten unterstützen. Fehlt das Bild oder antwortet der Musikserver beim Bildabruf zu spät, läuft der Titel ohne Cover.
+
+Die Apple-TV-Wiedergabe verwendet die AirPlay-Kopplung mit PIN und PTP. Der enthaltene Decoder unterstützt MP3, WAV, FLAC und Ogg Vorbis. Für den PTP-Takt muss Symcon lokal UDP 319 und 320 belegen können. Unter Linux hängt das von den Berechtigungen des Symcon-Dienstes ab.
 
 ## Bedienung
 
