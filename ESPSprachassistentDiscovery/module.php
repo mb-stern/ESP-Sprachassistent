@@ -123,7 +123,7 @@ class ESPSprachassistentDiscovery extends IPSModule
                 'moduleID' => self::DEVICE_MODULE,
                 'name' => $device['name'],
                 'configuration' => ['Address' => 'http://' . $device['ip'], 'DeviceID' => $id,
-                    'DiscoveryRequiresPairing' => true, 'SetupSourceDevice' => $source]
+                    'DiscoveryRequiresPairing' => true, 'SetupSourceDevice' => $source, 'ApproveFirstSetup' => true]
             ];
             $values[] = $row;
         }

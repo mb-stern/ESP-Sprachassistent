@@ -11,7 +11,7 @@ class ESPSprachassistent extends IPSModule
     private const MUSIC_CENTRE = '{B9C3C7D5-C578-445A-A123-D2774902CDD0}';
     private const PORTABLE_SETTINGS = [
         'location', 'timezone', 'voice', 'web_search', 'auto_memory', 'idle_seconds',
-        'gain', 'automatic_gain',
+        'gain', 'automatic_gain', 'volume', 'speech_volume', 'sonos_speech_volume', 'voice_output',
         'enabled', 'coordinate', 'sensitivity', 'wake_tone', 'noise_guard_mode',
     ];
 
@@ -25,9 +25,12 @@ class ESPSprachassistent extends IPSModule
         $this->RegisterPropertyBoolean('PreferredMusicTile', false);
         $this->RegisterPropertyBoolean('DiscoveryRequiresPairing', false);
         $this->RegisterPropertyString('SetupSourceDevice', '');
+        $this->RegisterPropertyBoolean('ApproveFirstSetup', false);
         $this->RegisterAttributeString('LinkDevice', '');
         $this->RegisterAttributeString('LinkToken', '');
         $this->RegisterAttributeInteger('LinkSeen', 0);
+        $this->RegisterAttributeBoolean('SetupDiscoverySeen', false);
+        $this->RegisterAttributeString('SetupDiscoverySource', '');
         $this->RegisterTimer('MusicTile', 0, 'ESPVOICE_RefreshMusicTile($_IPS["TARGET"]);');
         $this->RegisterTimer('PairingStatus', 0, 'ESPVOICE_PollPairingStatus($_IPS["TARGET"]);');
         $this->RegisterTimer('FirmwareStatus', 0, 'ESPVOICE_PollFirmwareStatus($_IPS["TARGET"]);');
@@ -551,6 +554,14 @@ class ESPSprachassistent extends IPSModule
                         'caption' => $setupMessage, 'visible' => $setupMessage !== ''];
                 }
                 $fields = [];
+                $prepared = $status['first_setup']['source'] ?? '';
+                if (is_string($prepared) && preg_match('/\A[0-9a-f]{12}\z/', $prepared)) {
+                    $sourceId = $this->FindSetupSource($prepared);
+                    if ($sourceId !== 0) {
+                        $fields[] = ['type' => 'Button', 'caption' => 'Übernahme von ' . IPS_GetName($sourceId) . ' bestätigen',
+                            'onClick' => 'ESPVOICE_ConfirmPreparedSetup($id, ' . var_export($prepared, true) . ');'];
+                    }
+                }
                 $sources = ($status['first_setup']['stage'] ?? 'complete') === 'complete' ? $this->SettingsSources() : [];
                 if ($sources !== []) {
                     $fields[] = ['type' => 'Select', 'name' => 'SettingsSource', 'caption' => 'Einstellungen von ESP übernehmen',
@@ -1059,12 +1070,22 @@ class ESPSprachassistent extends IPSModule
     public function ReadPortableSettings(): string
     {
         try {
-            $fields = array_intersect_key($this->DeviceSettings($this->PairedStatus()), array_fill_keys(self::PORTABLE_SETTINGS, true));
+            $fields = $this->PortableFields($this->PairedStatus());
             return json_encode(array_map(static fn (array $field) => $field['value'], $fields),
                 JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         } catch (RuntimeException) {
             return 'null';
         }
+    }
+
+    private function PortableFields(array $status): array
+    {
+        $fields = array_filter($this->DeviceSettings($status), static fn (string $key): bool =>
+            in_array($key, self::PORTABLE_SETTINGS, true) || str_starts_with($key, 'mute_'), ARRAY_FILTER_USE_KEY);
+        if (is_bool($status['update']['auto_install'] ?? null))
+            $fields['auto_install'] = ['type' => 'CheckBox', 'name' => 'AutoFirmware',
+                'caption' => 'Reguläre Updates automatisch installieren', 'value' => $status['update']['auto_install']];
+        return $fields;
     }
 
     public function SetupDeviceIdentifier(): string
@@ -1090,71 +1111,60 @@ class ESPSprachassistent extends IPSModule
     private function FirstSetupMessage(array $status): string
     {
         $setup = $status['first_setup'] ?? [];
-        if ($setup['transferred'] ?? false) return 'Ersteinrichtung abgeschlossen. Einstellungen und Zugangsdaten wurden übernommen.';
+        if ($setup['transferred'] ?? false) return 'Einstellungen und Zugangsdaten wurden übernommen.';
         if (($setup['stage'] ?? '') !== 'waiting') return '';
-        if (($setup['source'] ?? '') !== $this->ReadPropertyString('SetupSourceDevice')) {
-            return 'Am ESP ist eine Übernahme gewählt. Die ausgewählte Quelle muss beim Anlegen über die Discovery bestätigt werden.';
+        if (($setup['source'] ?? '') !== $this->ApprovedSetupSource()) {
+            return 'Am ESP ist eine Übernahme vorbereitet. Wähle «Übernahme bestätigen», um sie auszuführen.';
         }
         return $this->GetBuffer('FirstSetupMessage') ?: 'Die Übernahme vom bisherigen ESP wird vorbereitet.';
+    }
+
+    private function ApprovedSetupSource(): string
+    {
+        return $this->ReadPropertyString('SetupSourceDevice') ?: $this->ReadAttributeString('SetupDiscoverySource');
+    }
+
+    private function ReportPreparedSetupFailure(array $status, string $message): void
+    {
+        $this->SetBuffer('FirstSetupMessage', $message);
+        if (!($status['first_setup']['supports_existing'] ?? false)) return;
+        try {
+            $this->Api('/api/setup-transfer', ['action' => 'notice', 'message' => $message], 3);
+        } catch (RuntimeException) {}
+    }
+
+    private function FindSetupSource(string $device): int
+    {
+        if (!function_exists('ESPVOICE_SetupDeviceIdentifier')) return 0;
+        foreach ($this->SettingsSources() as $option) {
+            if (ESPVOICE_SetupDeviceIdentifier($option['value']) === $device) return $option['value'];
+        }
+        return 0;
     }
 
     private function CompleteFirstSetup(array $status): array
     {
         $setup = $status['first_setup'] ?? [];
-        if (!$this->LinkConfirmed($status) || ($setup['stage'] ?? '') !== 'waiting') return $status;
-        $approved = $this->ReadPropertyString('SetupSourceDevice');
-        if (!preg_match('/\A[0-9a-f]{12}\z/', $approved) || ($setup['source'] ?? '') !== $approved) return $status;
-        $previous = [];
-        try {
-            if (!($setup['available'] ?? false)) {
-                throw new RuntimeException('Die Symcon-Kopplung für die verschlüsselte Übernahme ist noch nicht bereit.');
+        if (!$this->LinkConfirmed($status)) return $status;
+        if ($this->ReadPropertyBoolean('ApproveFirstSetup') && !$this->ReadAttributeBoolean('SetupDiscoverySeen') &&
+            isset($setup['stage'])) {
+            // The administrator may have opened Discovery before the mobile selection was made.
+            $this->WriteAttributeBoolean('SetupDiscoverySeen', true);
+            $selected = $setup['source'] ?? '';
+            if ($setup['stage'] === 'waiting' && $this->ApprovedSetupSource() === '' &&
+                is_string($selected) && preg_match('/\A[0-9a-f]{12}\z/', $selected)) {
+                $this->WriteAttributeString('SetupDiscoverySource', $selected);
             }
-            $source = 0;
-            foreach ($this->SettingsSources() as $option) {
-                if (function_exists('ESPVOICE_SetupDeviceIdentifier') &&
-                    ESPVOICE_SetupDeviceIdentifier($option['value']) === $approved) {
-                    $source = $option['value'];
-                    break;
-                }
-            }
-            if (!$source) throw new RuntimeException('Der gewählte ESP ist mit dieser Symcon-Installation nicht gekoppelt.');
-            if (($status['active'] ?? false) || ($status['update']['busy'] ?? false)) {
-                throw new RuntimeException('Die Übernahme wartet auf das Ende des Gesprächs oder Updates.');
-            }
-            $offer = $this->Api('/api/setup-transfer', ['action' => 'offer', 'source' => $approved], 10);
-            $recipient = $offer['recipient'] ?? '';
-            $capsule = is_string($recipient) && function_exists('ESPVOICE_SealSetupProfile') ?
-                ESPVOICE_SealSetupProfile($source, $recipient) : '';
-            if ($capsule === '') {
-                throw new RuntimeException('Der gewählte ESP ist nicht erreichbar oder für die Übernahme noch nicht bereit. Die Übernahme wird erneut versucht.');
-            }
-            $fields = array_intersect_key($this->DeviceSettings($status), array_fill_keys(self::PORTABLE_SETTINGS, true));
-            $previous = array_map(static fn (array $field) => $field['value'], $fields);
-            $this->ApplySettingsFrom($source, $status);
-            $this->Api('/api/setup-transfer', ['action' => 'import', 'source' => $approved, 'capsule' => $capsule], 15);
-            $status = $this->PairedStatus();
-            if (!($status['first_setup']['transferred'] ?? false)) {
-                throw new RuntimeException('Der ESP hat den Abschluss der Übernahme noch nicht bestätigt.');
-            }
-        } catch (RuntimeException $error) {
-            $message = $error->getMessage();
-            if ($previous !== []) {
-                try {
-                    $status = $this->PairedStatus();
-                    if (!($status['first_setup']['transferred'] ?? false)) {
-                        $this->ApplyDeviceSettings($this->ValidateChanges($previous, $this->DeviceSettings($status)), $status);
-                        $status = $this->PairedStatus();
-                    }
-                } catch (RuntimeException) {
-                    $message .= ' Der Stand wird beim nächsten Versuch erneut geprüft.';
-                }
-            }
-            $this->SetBuffer('FirstSetupMessage', $message);
         }
-        if ($status['first_setup']['transferred'] ?? false) {
-            $this->SetBuffer('FirstSetupMessage', '');
-            $this->ReloadForm();
-            $this->UpdateVisualizationValue(json_encode(['event' => 'music_configuration_changed'], JSON_THROW_ON_ERROR));
+        if (($setup['stage'] ?? '') !== 'waiting') return $status;
+        $approved = $this->ApprovedSetupSource();
+        if (!preg_match('/\A[0-9a-f]{12}\z/', $approved) || ($setup['source'] ?? '') !== $approved) return $status;
+        try {
+            $source = $this->FindSetupSource($approved);
+            if (!$source) throw new RuntimeException('Der gewählte ESP ist mit dieser Symcon-Installation nicht gekoppelt.');
+            [$status] = $this->TransferSettingsFrom($source, $status);
+        } catch (RuntimeException $error) {
+            $this->ReportPreparedSetupFailure($status, $error->getMessage());
         }
         $message = $this->FirstSetupMessage($status);
         $this->UpdateFormField('FirstSetupStatus', 'caption', $message);
@@ -1162,10 +1172,78 @@ class ESPSprachassistent extends IPSModule
         return $status;
     }
 
+    public function ConfirmPreparedSetup(string $device): void
+    {
+        try {
+            $status = $this->PairedStatus();
+            if (($status['first_setup']['stage'] ?? '') !== 'waiting' || ($status['first_setup']['source'] ?? '') !== $device)
+                throw new RuntimeException('Die vorbereitete Auswahl hat sich geändert. Bitte die Instanz neu öffnen.');
+            $source = $this->FindSetupSource($device);
+            if (!$source) throw new RuntimeException('Der gewählte ESP muss in dieser Symcon-Installation gekoppelt sein.');
+            [, $message] = $this->TransferSettingsFrom($source, $status);
+        } catch (RuntimeException $error) {
+            $message = $error->getMessage();
+            if (isset($status) && ($status['first_setup']['source'] ?? '') === $device)
+                $this->ReportPreparedSetupFailure($status, $message);
+        }
+        $this->UpdateFormField('FirstSetupStatus', 'caption', $message);
+        $this->UpdateFormField('FirstSetupStatus', 'visible', true);
+    }
+
+    private function TransferSettingsFrom(int $source, array $status): array
+    {
+        $setup = $status['first_setup'] ?? [];
+        $waiting = ($setup['stage'] ?? '') === 'waiting';
+        $sources = array_column($this->SettingsSources(), 'caption', 'value');
+        if (!isset($sources[$source])) throw new RuntimeException('Bitte einen anderen gekoppelten ESP wählen.');
+        if (!$waiting && !($setup['supports_existing'] ?? false)) {
+            [$status, $message] = $this->ApplySettingsFrom($source, $status);
+            return [$status, $message . ' Für Zugangsdaten braucht der Ziel-ESP Beta 0.50.90.'];
+        }
+        if (!($setup['available'] ?? false))
+            throw new RuntimeException('Die verschlüsselte Übernahme ist über diese Symcon-Kopplung momentan nicht erreichbar.');
+        if (($status['active'] ?? false) || ($status['update']['busy'] ?? false))
+            throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
+        $device = function_exists('ESPVOICE_SetupDeviceIdentifier') ? ESPVOICE_SetupDeviceIdentifier($source) : '';
+        if (!preg_match('/\A[0-9a-f]{12}\z/', $device) || ($waiting && ($setup['source'] ?? '') !== $device))
+            throw new RuntimeException('Der gewählte ESP stimmt nicht mit der vorbereiteten Quelle überein.');
+        $request = ['action' => 'offer', 'source' => $device];
+        if (!$waiting) $request['existing'] = true;
+        $offer = $this->Api('/api/setup-transfer', $request, 10);
+        $recipient = $offer['recipient'] ?? '';
+        $capsule = is_string($recipient) && function_exists('ESPVOICE_SealSetupProfile') ?
+            ESPVOICE_SealSetupProfile($source, $recipient) : '';
+        if ($capsule === '') throw new RuntimeException('Der gewählte ESP konnte das Profil nicht liefern. Er muss gekoppelt sein und mindestens Beta 0.50.89 verwenden.');
+        $previous = array_map(static fn (array $field) => $field['value'], $this->PortableFields($status));
+        $confirmed = static fn (array $state): bool => ($setup['supports_existing'] ?? false)
+            ? ($state['first_setup']['receipt'] ?? null) === $recipient
+            : (bool) ($state['first_setup']['transferred'] ?? false);
+        try {
+            $this->ApplySettingsFrom($source, $status);
+            $this->Api('/api/setup-transfer', ['action' => 'import', 'source' => $device, 'capsule' => $capsule], 15);
+            $status = $this->PairedStatus();
+            if (!$confirmed($status)) throw new RuntimeException('Der ESP hat die Übernahme noch nicht bestätigt.');
+        } catch (RuntimeException $error) {
+            try {
+                $status = $this->PairedStatus();
+                $done = $confirmed($status);
+                if (!$done)
+                    $this->ApplyDeviceSettings($this->ValidateChanges($previous, $this->PortableFields($status)), $status);
+            } catch (RuntimeException) {
+                throw new RuntimeException($error->getMessage() . ' Bitte den gespeicherten Stand prüfen.', 0, $error);
+            }
+            if (!$done) throw $error;
+        }
+        $this->SetBuffer('FirstSetupMessage', '');
+        $this->ReloadForm();
+        $this->UpdateVisualizationValue(json_encode(['event' => 'music_configuration_changed'], JSON_THROW_ON_ERROR));
+        return [$status, 'Einstellungen und Zugangsdaten von «' . $sources[$source] . '» übernommen.'];
+    }
+
     public function CopyDeviceSettings(int $source): void
     {
         try {
-            [, $message] = $this->ApplySettingsFrom($source, $this->PairedStatus());
+            [, $message] = $this->TransferSettingsFrom($source, $this->PairedStatus());
         } catch (RuntimeException $error) {
             $message = $error->getMessage();
         }
@@ -1184,8 +1262,11 @@ class ESPSprachassistent extends IPSModule
         if (!is_array($profile)) {
             throw new RuntimeException('Die Einstellungen von «' . $sources[$source] . '» konnten nicht gelesen werden.');
         }
-        $fields = array_intersect_key($this->DeviceSettings($status), array_fill_keys(self::PORTABLE_SETTINGS, true));
+        $fields = $this->PortableFields($status);
         $changes = array_intersect_key($profile, $fields);
+        if (isset($profile['voice_output'], $fields['voice_output']) &&
+            !in_array($profile['voice_output'], array_column($fields['voice_output']['options'], 'value'), true))
+            throw new RuntimeException('Das gewählte Sprachausgabeziel des Quell-ESP ist am Ziel-ESP noch nicht verfügbar. Bitte die Freigaben der Musikzentrale prüfen.');
         if ($changes === []) throw new RuntimeException('Die beiden ESPs haben keine übertragbaren Einstellungen gemeinsam.');
         $pending = $this->ValidateChanges($changes, $fields);
         if ($pending === []) {
@@ -1199,7 +1280,7 @@ class ESPSprachassistent extends IPSModule
             $this->ReloadForm();
             throw new RuntimeException('Übernahme konnte nicht vollständig bestätigt werden. ' . $error->getMessage(), 0, $error);
         }
-        $actual = array_intersect_key($this->DeviceSettings($status), $pending);
+        $actual = array_intersect_key($this->PortableFields($status), $pending);
         $actualValues = array_map(static fn (array $field) => $field['value'], $actual);
         foreach ($actual as $field) {
             $this->UpdateFormField($field['name'], 'value', $field['value']);
@@ -1313,6 +1394,9 @@ class ESPSprachassistent extends IPSModule
         if (isset($changes['wake_tone'])) {
             $this->Api('/api/wake', ['wake_tone' => $changes['wake_tone']], 5);
         }
+        if (isset($changes['auto_install'])) {
+            $this->Api('/api/update', ['action' => 'auto_install', 'enabled' => $changes['auto_install']], 5);
+        }
         if (isset($changes['voice_output'])) {
             $path = isset($status['voice_targets']) ? '/api/voice-targets' : '/api/music/targets';
             $this->Api($path, ['action' => 'voice_output', 'target_id' => $changes['voice_output'], 'enabled' => true], 5);
@@ -1410,7 +1494,7 @@ class ESPSprachassistent extends IPSModule
             if (!$admin) throw new RuntimeException('Geräteübergreifende Einstellungen können nur als Symcon-Administrator übernommen werden.');
             $source = $request['source'] ?? null;
             if (!is_int($source)) throw new RuntimeException('Bitte einen anderen gekoppelten ESP wählen.');
-            [$status, $message] = $this->ApplySettingsFrom($source, $status);
+            [$status, $message] = $this->TransferSettingsFrom($source, $status);
         } elseif ($action === 'access') {
             $openai = self::TileInput($request, 'openai', 512, '');
             $endpoint = self::TileInput($request, 'endpoint', 512, '');

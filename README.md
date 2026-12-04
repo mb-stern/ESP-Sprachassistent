@@ -24,9 +24,9 @@ Für laufende Lautsprecher bietet **Firmware-Update** im ESP-Webinterface WLAN-U
 
 In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. Mit **Auf Aktualisierung prüfen** die verfügbare Modulversion anzeigen.
 
-In der **Gerätekonfiguration** eines gekoppelten ESP unter **Einstellungen von ESP übernehmen** einen anderen ESP auswählen. Die Übernahme kopiert gemeinsame Einstellungen wie Stimme, Zeitzone, Mikrofon und Weckwort. Gerätename, Raum, Sprachausgabe und Zugangsdaten stammen weiterhin vom jeweiligen ESP. In der Visualisierung ist die Auswahl für Symcon-Administratoren verfügbar.
+In der **Gerätekonfiguration** eines gekoppelten ESP unter **Einstellungen von ESP übernehmen** den Quell-ESP wählen. Mit Modul 0.2.68, Ziel-Firmware 0.50.90 und Quell-Firmware ab 0.50.89 werden auch Sprachausgabe, OpenAI-Schlüssel, MCP-Einstellungen und die Nextcloud-Links für Test-OTA und Diagnose übernommen. Der Gerätename und der Raum stammen vom Ziel-ESP.
 
-Bei der **Ersteinrichtung** ab Firmware Beta 0.50.89 und Modul 0.2.67 kannst du nach dem WLAN am Handy zuerst Name und Raum eingeben und dann den bisherigen ESP auswählen. Lege danach den neuen ESP in der **Symcon-Discovery** an. Symcon übernimmt nach der Kopplung auch den OpenAI-Schlüssel, die MCP-Einstellungen und die Nextcloud-Links für Test-OTA und Diagnose. Der Quell-ESP braucht ebenfalls Beta 0.50.89 und muss bereits mit derselben Symcon-Installation gekoppelt sein.
+Bei der **Ersteinrichtung** am Handy nach dem WLAN zuerst Name und Raum eingeben und danach den Quell-ESP auswählen. Beim Anlegen des neuen ESP in der **Symcon-Discovery** startet die Übernahme nach der Kopplung. Für eine bereits angelegte Instanz steht unter **ESP-Geräteeinstellungen** die Bestätigung bereit, nachdem im ESP-Webinterface eine Übernahme vorbereitet wurde.
 
 ### Musikzentrale
 
