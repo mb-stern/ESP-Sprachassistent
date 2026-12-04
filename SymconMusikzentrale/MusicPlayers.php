@@ -128,7 +128,7 @@ final class MusicPlayers
         };
     }
 
-    public function status(array $target, array $source, array $reader, bool $metadata = true): array
+    public function status(array $target, array $source, array $reader, bool $metadata = true, array $previous = []): array
     {
         if ($target['provider'] === 'lms') {
             $status = $this->net->lms($source, $target['uid'], ['status', '-', 1, 'tags:alcJjKN'], 850);
@@ -193,23 +193,53 @@ final class MusicPlayers
         $uri = MusicNetwork::node($position, 'TrackURI');
         if (str_starts_with($uri, 'x-sonos-htastream:')) return $row + ['title' => 'TV', 'uri' => $uri];
         if (preg_match('/\A(?:x-sonos-vli|x-sonos-airplay):/i', $uri)) $row['playback_source'] = 'airplay';
-        $raw = MusicNetwork::node($position, 'TrackMetaData');
-        if ($raw === '' || $raw === 'NOT_IMPLEMENTED') return $row;
-        try {
-            $xml = MusicNetwork::xml($raw);
-        } catch (RuntimeException) {
-            return $row;
+        $track = self::sonosMetadata(MusicNetwork::node($position, 'TrackMetaData'));
+        $radio = preg_match('~\A(?:(?:x-rincon-mp3radio|x-sonosapi-(?:stream|radio|hls)):|(?:aac|mp3)://https?://)~i', $uri) ||
+            str_contains($track['class'], 'audioBroadcast');
+        if ($radio) {
+            $station = self::radioLabel($track['title']) && str_contains($track['class'], 'audioBroadcast') ? $track['title'] : '';
+            if ($station === '' && $uri !== '' && ($previous['uri'] ?? '') === $uri && !empty($previous['station_verified']) &&
+                self::radioLabel((string) ($previous['station'] ?? ''))) {
+                $station = $previous['station'];
+            }
+            if ($station === '') {
+                try {
+                    $media = $this->net->soap($reader, 'AVTransport', 'GetMediaInfo', ['InstanceID' => 0], 700);
+                    $metadata = self::sonosMetadata(MusicNetwork::node($media, 'CurrentURIMetaData'));
+                    $station = self::radioLabel($metadata['title']) ? $metadata['title'] : '';
+                } catch (RuntimeException) {}
+            }
+            return $row + [
+                'station' => $station ?: (self::radioLabel($track['show']) ? $track['show'] : 'Radio'),
+                'station_verified' => $station !== '',
+                'radio_text' => self::radioLabel($track['text']) ? $track['text'] : '',
+                'uri' => $uri,
+            ];
         }
-        $radio = preg_match('/\A(?:x-rincon-mp3radio|x-sonosapi-(?:stream|radio|hls)):/', $uri) ||
-            str_contains(MusicNetwork::node($xml, 'class'), 'audioBroadcast');
         return $row + [
-            'title' => MusicNetwork::node($xml, 'title'), 'album' => MusicNetwork::node($xml, 'album'),
-            'artist' => MusicNetwork::node($xml, 'creator') ?: MusicNetwork::node($xml, 'artist'),
-            'station' => $radio ? (MusicNetwork::node($xml, 'title') ?: MusicNetwork::node($xml, 'radioShowMd')) : '',
-            'radio_text' => $radio ? MusicNetwork::node($xml, 'streamContent') : '', 'uri' => $uri,
-            'cover_url' => $radio ? '' : MusicNetwork::node($xml, 'albumArtURI'),
+            'title' => $track['title'], 'album' => $track['album'], 'artist' => $track['artist'], 'uri' => $uri,
+            'cover_url' => $track['cover'],
             'cover_base' => $reader['url'],
         ];
+    }
+
+    private static function sonosMetadata(string $raw): array
+    {
+        $tags = ['title' => 'title', 'album' => 'album', 'artist' => 'creator', 'class' => 'class',
+            'show' => 'radioShowMd', 'text' => 'streamContent', 'cover' => 'albumArtURI'];
+        $fields = array_fill_keys(array_keys($tags), '');
+        if ($raw === '' || $raw === 'NOT_IMPLEMENTED') return $fields;
+        try {
+            $xml = MusicNetwork::xml($raw);
+            foreach ($tags as $key => $tag) $fields[$key] = trim(MusicNetwork::node($xml, $tag));
+            if ($fields['artist'] === '') $fields['artist'] = MusicNetwork::node($xml, 'artist');
+        } catch (RuntimeException) {}
+        return $fields;
+    }
+
+    private static function radioLabel(string $text): bool
+    {
+        return $text !== '' && strcasecmp($text, 'Radio') !== 0 && !preg_match('/\A[0-9]+\z/', $text);
     }
 
     public function sonosTransportState(array $target): string

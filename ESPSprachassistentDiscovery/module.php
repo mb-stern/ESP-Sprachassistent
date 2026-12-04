@@ -8,6 +8,8 @@ class ESPSprachassistentDiscovery extends IPSModule
     private const PORT = 37741;
     private const QUERY = 'ESPVoiceDiscover/1?';
     private const REPLY = 'ESPVoiceDiscover/1!';
+    private const SETUP_QUERY = 'ESPVoiceDiscover/2?';
+    private const SETUP_REPLY = 'ESPVoiceDiscover/2!';
     private const TIMER = 'DiscoveryScan';
     private const RUNNING_MESSAGE = 'Lautsprecher werden gesucht …';
     private const START_FAILED = 'Die Gerätesuche konnte nicht gestartet werden.';
@@ -113,10 +115,15 @@ class ESPSprachassistentDiscovery extends IPSModule
             $row['setupState'] = $row['instanceID'] === 0 ? 'Gefunden' :
                 ((function_exists('ESPVOICE_HasConfirmedPairing') && @ESPVOICE_HasConfirmedPairing($row['instanceID']))
                     ? 'Gekoppelt' : 'Angelegt · Kopplung ausstehend');
+            $source = $device['setupSource'] ?? '';
+            if ($row['instanceID'] === 0 && $source !== '') {
+                $row['setupState'] = 'Übernahme von ' . ($devices[$source]['name'] ?? 'ESP ' . strtoupper(substr($source, -4)));
+            }
             $row['create'] = [
                 'moduleID' => self::DEVICE_MODULE,
                 'name' => $device['name'],
-                'configuration' => ['Address' => 'http://' . $device['ip'], 'DeviceID' => $id, 'DiscoveryRequiresPairing' => true]
+                'configuration' => ['Address' => 'http://' . $device['ip'], 'DeviceID' => $id,
+                    'DiscoveryRequiresPairing' => true, 'SetupSourceDevice' => $source]
             ];
             $values[] = $row;
         }
@@ -139,8 +146,10 @@ class ESPSprachassistentDiscovery extends IPSModule
             }
             $nonce = random_bytes(8);
             $query = self::QUERY . $nonce;
+            $setupQuery = self::SETUP_QUERY . $nonce;
             $sent = false;
             foreach ($this->Broadcasts() as $address) {
+                @socket_sendto($socket, $setupQuery, strlen($setupQuery), 0, $address, self::PORT);
                 if (@socket_sendto($socket, $query, strlen($query), 0, $address, self::PORT) === strlen($query)) {
                     $sent = true;
                 }
@@ -150,7 +159,7 @@ class ESPSprachassistentDiscovery extends IPSModule
             }
 
             $devices = [];
-            $deadline = hrtime(true) + 850000000;
+            $deadline = hrtime(true) + 1200000000;
             while (count($devices) < 64 && ($remaining = $deadline - hrtime(true)) > 0) {
                 $read = [$socket];
                 $write = $except = null;
@@ -165,7 +174,7 @@ class ESPSprachassistentDiscovery extends IPSModule
                 $record = $this->Decode($packet, $nonce, $ip);
                 if ($record !== null) {
                     [$id, $device] = $record;
-                    $devices[$id] = $device;
+                    if (array_key_exists('setupSource', $device) || !isset($devices[$id])) $devices[$id] = $device;
                 }
             }
             uasort($devices, static fn (array $a, array $b) =>
@@ -195,11 +204,18 @@ class ESPSprachassistentDiscovery extends IPSModule
 
     private function Decode(string $packet, string $nonce, string $ip): ?array
     {
-        $prefix = self::REPLY . $nonce;
+        $setup = str_starts_with($packet, self::SETUP_REPLY);
+        $prefix = ($setup ? self::SETUP_REPLY : self::REPLY) . $nonce;
         $length = strlen($prefix);
         if (!str_starts_with($packet, $prefix) || strlen($packet) <= $length + 6 ||
             strlen($packet) > 192 || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
             return null;
+        }
+        $source = '';
+        if ($setup) {
+            if (strlen($packet) < $length + 6 + 3 + 7 || ord($packet[-7]) > 1) return null;
+            $source = bin2hex(substr($packet, -6));
+            $packet = substr($packet, 0, -7);
         }
         $id = bin2hex(substr($packet, $length, 6));
         $fields = explode("\0", substr($packet, $length + 6));
@@ -210,7 +226,9 @@ class ESPSprachassistentDiscovery extends IPSModule
         if (strlen($name) > 48 || strlen($room) > 64 || preg_match('/[\x00-\x1f\x7f]/', $name . $room)) {
             return null;
         }
-        return [$id, ['name' => $name ?: 'ESP-Sprachassistent ' . strtoupper(substr($id, -4)),
-            'room' => $room, 'ip' => $ip, 'version' => $version]];
+        $device = ['name' => $name ?: 'ESP-Sprachassistent ' . strtoupper(substr($id, -4)),
+            'room' => $room, 'ip' => $ip, 'version' => $version];
+        if ($setup) $device['setupSource'] = $source !== '000000000000' && $source !== $id ? $source : '';
+        return [$id, $device];
     }
 }

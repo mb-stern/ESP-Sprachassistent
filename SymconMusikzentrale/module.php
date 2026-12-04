@@ -772,11 +772,22 @@ class SymconMusikzentrale extends IPSModule
         return $reported;
     }
 
-    private function RefreshTransport(array $target, array $members, array $targets, MusicPlayers $api): void
+    private function RememberSonosAirPlayStop(string $coordinator, string $uri, bool $pending = false): void
+    {
+        $stopped = $this->BufferArray('SonosAirPlayStopped');
+        if ($uri === '') unset($stopped[$coordinator]);
+        else $stopped[$coordinator] = ['uri' => $uri, 'pending_until' => $pending ? time() + 4 : 0];
+        $this->StoreBuffer('SonosAirPlayStopped', $stopped);
+    }
+
+    private function RefreshTransport(array $target, array $members, array $targets, MusicPlayers $api, string $stoppedAirPlayUri = ''): void
     {
         if ($target['provider'] !== 'sonos') {
             $this->ReadPlayer($target, $targets);
             return;
+        }
+        if ($stoppedAirPlayUri !== '') {
+            $this->RememberSonosAirPlayStop($target['id'], $stoppedAirPlayUri, true);
         }
         try {
             $transport = $api->sonosTransportState($target);
@@ -785,6 +796,10 @@ class SymconMusikzentrale extends IPSModule
             return;
         }
         $transport = $this->SonosPlaybackState($target['id'], $transport);
+        if ($stoppedAirPlayUri !== '' && in_array($transport, ['stopped', 'paused'], true)) {
+            $this->RememberSonosAirPlayStop($target['id'], $stoppedAirPlayUri);
+            $transport = 'stopped';
+        }
         $snapshot = $this->Snapshot();
         foreach ($members as $id) {
             if ($transport === 'unavailable' || !($snapshot[$id]['status_known'] ?? false) ||
@@ -848,9 +863,19 @@ class SymconMusikzentrale extends IPSModule
             }
             $status = $target['provider'] === 'airplay'
                 ? $this->AirPlayStatus($target)
-                : $api->status($target, $this->Server($target), $reader);
+                : $api->status($target, $this->Server($target), $reader, true, $last[$id] ?? []);
             if ($target['provider'] === 'sonos') {
                 $status['state'] = $this->SonosPlaybackState($coordinator, $status['state']);
+                $stopped = $this->BufferArray('SonosAirPlayStopped')[$coordinator] ?? [];
+                if (isset($stopped['uri']) && in_array($status['state'], ['paused', 'playing', 'buffering'], true)) {
+                    $sameStream = ($status['uri'] ?? '') === $stopped['uri'] && ($status['playback_source'] ?? '') === 'airplay';
+                    if ($status['state'] === 'paused' && $sameStream) {
+                        if ($stopped['pending_until']) $this->RememberSonosAirPlayStop($coordinator, $stopped['uri']);
+                        $status['state'] = 'stopped';
+                    } elseif (!$sameStream || time() >= $stopped['pending_until']) {
+                        $this->RememberSonosAirPlayStop($coordinator, '');
+                    }
+                }
                 if (!isset($status['volume']) && isset($last[$id]['volume'])) $status['volume'] = $last[$id]['volume'];
                 if ($status['state'] === 'paused' && ($last[$id]['group_id'] ?? '') === $coordinator) {
                     $status += array_intersect_key($last[$id], array_fill_keys(self::PLAYBACK_METADATA, true));
@@ -1039,7 +1064,7 @@ class SymconMusikzentrale extends IPSModule
             if (!$target['allowed'] || $target['provider'] !== 'sonos' || !isset($snapshot[$id])) continue;
             $row = $snapshot[$id];
             $sender = $senders[parse_url($target['url'], PHP_URL_HOST)] ?? null;
-            if ($sender === null || ($row['grouped'] ?? false)) continue;
+            if ($sender === null || (($row['grouped'] ?? false) && ($row['group_id'] ?? '') !== $id)) continue;
             // Keep an unrelated Sonos playback visible when a sender status is still cached.
             if (($row['playback_source'] ?? '') === 'airplay' ||
                 in_array($row['state'], ['stopped', 'unavailable'], true)) {
@@ -1572,17 +1597,27 @@ class SymconMusikzentrale extends IPSModule
                     throw new RuntimeException('Dieser Befehl betrifft die ganze Gruppe.');
                 }
                 $skip = in_array($command, ['next', 'previous'], true);
-                if ($target['provider'] === 'sonos' && count($members) === 1) {
-                    $sender = $this->SonosAirPlaySessions($targets, $this->Snapshot())[$target['id']] ?? null;
+                $stoppedAirPlayUri = '';
+                if ($target['provider'] === 'sonos') {
+                    $snapshot = $this->Snapshot();
+                    $native = $snapshot[$coordinator['id']] ?? [];
+                    if ($command === 'stop' && ($native['playback_source'] ?? '') === 'airplay') {
+                        $stoppedAirPlayUri = $native['uri'] ?? '';
+                    }
+                    if ($command !== 'stop') $this->RememberSonosAirPlayStop($coordinator['id'], '');
+                    $sender = $this->SonosAirPlaySessions($targets, $snapshot)[$coordinator['id']] ?? null;
                     if ($sender !== null) {
                         $this->AirPlayTarget($targets[$sender], $command);
                         if ($skip) {
                             $this->QueuePlaybackRefresh($sender);
-                            return ['target_id' => $target['id']];
+                            return ['target_id' => $coordinator['id']];
                         }
-                        $this->ReadPlayer($targets[$sender], $targets);
-                        if ($command === 'stop') $this->ReadPlayer($target, $targets);
-                        return ['target_id' => $target['id'], 'outputs' => $this->Outputs($targets)];
+                        $airplay = $this->ReadPlayer($targets[$sender], $targets);
+                        if ($command === 'stop' && $airplay['state'] === 'stopped') {
+                            $this->RememberSonosPause($coordinator['id'], false);
+                            $this->RefreshTransport($coordinator, $members, $targets, $api, $stoppedAirPlayUri);
+                        }
+                        return ['target_id' => $coordinator['id'], 'outputs' => $this->Outputs($targets)];
                     }
                 }
                 if ($target['provider'] === 'airplay') {
@@ -1603,7 +1638,7 @@ class SymconMusikzentrale extends IPSModule
                     $this->QueuePlaybackRefresh($coordinator['id']);
                     return ['target_id' => $coordinator['id']];
                 }
-                $this->RefreshTransport($coordinator, $members, $targets, $api);
+                $this->RefreshTransport($coordinator, $members, $targets, $api, $stoppedAirPlayUri);
                 return ['target_id' => $coordinator['id'], 'outputs' => $this->Outputs($targets)];
             case 'group_join':
             case 'group_leave':
