@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<extension>
+    <name>ESP Sprachassistent – PCM</name>
+    <version>0.1.2</version>
+    <description>Kleiner Startpuffer und Wiedergabezeit für PCM-Ansagen auf SoftSqueeze.</description>
+    <creator>ESP Sprachassistent</creator>
+    <module>Plugins::ESPSprachassistentPCM::Plugin</module>
+    <defaultState>enabled</defaultState>
+    <targetApplication>
+        <id>SqueezeCenter</id>
+        <minVersion>9.1</minVersion>
+        <maxVersion>*</maxVersion>
+    </targetApplication>
+</extension>

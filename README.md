@@ -43,7 +43,17 @@ Nach der WLAN-Einrichtung die ESP-Discovery unter **Discovery-Instanzen** öffne
 
 Unter **OpenAI und MCP** siehst du pro gekoppeltem ESP die Ergebnisse der Verbindungsprüfungen. Mit **Speichern und Verbindungen prüfen** prüfst du auch bereits hinterlegte Zugänge. Leere Schlüsselfelder behalten die am ESP gespeicherten Werte. Der ESP prüft MCP lesend. Die OpenAI-Schlüsselprüfung fragt ab Firmware 0.50.84 die Modellliste ohne Sprachaufnahme ab. Ältere Firmware zeigt **Speichern und MCP prüfen**.
 
-Gekoppelte ESPs verwenden die Musikzentrale für Musik-Sprachbefehle. Die Musikzentrale gleicht ihre freigegebenen Player mit jedem ESP ab. In der jeweiligen ESP-Instanz kannst du das Ziel für Sprachantworten und die Stummschaltung während des Gesprächs einstellen. Für Sprachantworten auf LMS wird das PCM-Plugin verwendet.
+Gekoppelte ESPs verwenden die Musikzentrale für Musik-Sprachbefehle. Die Musikzentrale gleicht ihre freigegebenen Player mit jedem ESP ab. In der jeweiligen ESP-Instanz kannst du das Ziel für Sprachantworten und die Stummschaltung während des Gesprächs einstellen.
+
+### LMS-Sprachausgabe
+
+In der Konfiguration der ESP-Sprachassistent-Instanz unter **LMS-Sprachausgabe** auf **PCM-Plugin herunterladen (ZIP)** klicken. Eine Installation pro LMS-Server genügt.
+
+1. ZIP entpacken und den Ordner `ESPSprachassistentPCM` in das `Plugins`-Verzeichnis des LMS-Servers kopieren. Die Verzeichnisse stehen in LMS unter **Einstellungen → Informationen**.
+2. LMS neu starten und unter **Einstellungen → Plugins** prüfen, ob **ESP Sprachassistent – PCM** aktiv ist.
+3. Den LMS-Player in der Musikzentrale freigeben und in den ESP-Geräteeinstellungen unter **Sprachantwort ausgeben auf** auswählen.
+
+Ist Version 0.1.2 bereits auf dem LMS-Server aktiv, kannst du sie weiterverwenden.
 
 Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstatus. Unter **Firmware-Update** kannst du reguläre Updates und Nextcloud-Testversionen prüfen und installieren. Der reguläre Kanal ist in der Firmware fest auf GitHub eingestellt. Für Testversionen kannst du einen optionalen HTTPS-Freigabelink zum Ordner oder die direkte Adresse zu `ota-test.json` eintragen. Unter **Nextcloud-Diagnose** kannst du eine separate Freigabe für Diagnose-Uploads hinterlegen.
 

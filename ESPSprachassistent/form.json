@@ -8,6 +8,17 @@
   "actions": [
     {"type": "Button", "name": "RetryPairing", "caption": "Kopplung erneut versuchen", "visible": false, "onClick": "ESPVOICE_PairDevice($id);"},
     {"type": "Label", "name": "LinkStatus", "caption": "Bitte die ESP-Adresse übernehmen."},
-    {"type": "Label", "name": "DeviceSummary", "caption": "Firmware unbekannt · Kein Abgleich"}
+    {"type": "Label", "name": "DeviceSummary", "caption": "Firmware unbekannt · Kein Abgleich"},
+    {
+      "type": "ExpansionPanel",
+      "caption": "LMS-Sprachausgabe",
+      "items": [
+        {"type": "Label", "caption": "Für Sprachantworten über einen LMS-Player das PCM-Plugin einmal pro LMS-Server installieren."},
+        {"type": "Button", "caption": "PCM-Plugin herunterladen (ZIP)", "download": "ESPSprachassistentPCM-0.1.2.zip", "onClick": "echo ESPVOICE_DownloadLmsPcmPlugin($id);"},
+        {"type": "Label", "caption": "1. ZIP entpacken und den Ordner ESPSprachassistentPCM in das Plugins-Verzeichnis des LMS-Servers kopieren. Die Verzeichnisse stehen in LMS unter Einstellungen → Informationen."},
+        {"type": "Label", "caption": "2. LMS neu starten und unter Einstellungen → Plugins prüfen, ob «ESP Sprachassistent – PCM» aktiv ist."},
+        {"type": "Label", "caption": "3. In den ESP-Geräteeinstellungen unter «Sprachantwort ausgeben auf» den freigegebenen LMS-Player auswählen."}
+      ]
+    }
   ]
 }

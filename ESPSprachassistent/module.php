@@ -518,6 +518,16 @@ class ESPSprachassistent extends IPSModule
         return $settings;
     }
 
+    public function DownloadLmsPcmPlugin(): string
+    {
+        $file = dirname(__DIR__) . '/libs/lms/ESPSprachassistentPCM-0.1.2.zip';
+        $archive = @file_get_contents($file);
+        if ($archive === false || $archive === '') {
+            return 'Das PCM-Plugin fehlt im installierten Symcon-Modul.';
+        }
+        return 'data:application/zip;base64,' . base64_encode($archive);
+    }
+
     public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
