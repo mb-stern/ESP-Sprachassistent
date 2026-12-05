@@ -1111,7 +1111,8 @@ class SymconMusikzentrale extends IPSModule
                 $item['radio_text'] = self::DistinctRadioText($item);
             }
             if (($row['cover_url'] ?? '') !== '') {
-                $ref = hash('sha256', $id . '|' . $row['cover_url']);
+                $label = ($row['album'] ?? '') ?: (($row['title'] ?? '') ?: ($row['station'] ?? ''));
+                $ref = hash('sha256', $id . '|' . $row['cover_url'] . '|' . $label);
                 $references[$ref] = ['target' => $row['cover_target'] ?? $id, 'url' => $row['cover_url']];
                 $item['cover'] = $ref;
             }
@@ -1145,6 +1146,8 @@ class SymconMusikzentrale extends IPSModule
         if ($catalog !== null) {
             $source = $sources[$catalog['source']] ?? null;
             if ($source === null) return '';
+            $cached = $this->CachedCatalogArtwork($reference);
+            if ($cached !== '') return $cached;
             $url = $catalog['url'];
             if ($source['provider'] !== 'radio' && MusicNetwork::sameOrigin($url, $source['url'])) {
                 $headers = $source['provider'] === 'plex' && !empty($source['token']) ? ['X-Plex-Token: ' . $source['token']] : [];
@@ -1152,7 +1155,9 @@ class SymconMusikzentrale extends IPSModule
             } else {
                 $reply = $this->Network()->publicArtwork($url);
             }
-            return self::ImageData($reply, true);
+            $image = self::ImageData($reply, true);
+            if ($image !== '') $this->SaveCatalogArtwork($reference, $image);
+            return $image;
         }
         $stored = $this->BufferArray('CoverReferences')[$reference] ?? null;
         if ($stored === null) return '';
@@ -1174,6 +1179,31 @@ class SymconMusikzentrale extends IPSModule
             }
         }
         return self::ImageData($this->Network()->request($stored['url'], null, $headers, $source, 1900, 524288));
+    }
+
+    private function CachedCatalogArtwork(string $reference): string
+    {
+        $entry = $this->BufferArray('ArtworkCacheIndex')[$reference] ?? [];
+        return ($entry['expires'] ?? 0) > time() ? $this->GetBuffer('ArtworkCache_' . $reference) : '';
+    }
+
+    private function SaveCatalogArtwork(string $reference, string $image): void
+    {
+        $entries = $this->BufferArray('ArtworkCacheIndex');
+        unset($entries[$reference]);
+        $now = time();
+        $size = strlen($image);
+        $saved = [$reference => ['expires' => $now + 86400, 'size' => $size]];
+        foreach ($entries as $key => $entry) {
+            if ($entry['expires'] <= $now || count($saved) >= 48 || $size + $entry['size'] > 3145728) {
+                $this->SetBuffer('ArtworkCache_' . $key, '');
+                continue;
+            }
+            $size += $entry['size'];
+            $saved[$key] = $entry;
+        }
+        $this->SetBuffer('ArtworkCache_' . $reference, $image);
+        $this->StoreBuffer('ArtworkCacheIndex', $saved);
     }
 
     private static function ImageData(array $reply, bool $catalog = false): string

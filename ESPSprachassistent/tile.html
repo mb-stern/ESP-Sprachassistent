@@ -109,7 +109,7 @@
   .result-main { display: flex; align-items: center; gap: .55rem; min-width: 0; }
   .result-main > div { min-width: 0; }
   .result-cover { width: 2.6rem; height: 2.6rem; flex: none; object-fit: contain; border-radius: .3rem; }
-  #recentItems { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(7rem, 31%, 9rem);
+  #recentItems { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(5.5rem, 24%, 8rem);
     gap: .55rem; overflow-x: auto; padding: .2rem .15rem .45rem; margin: 0;
     list-style: none; scroll-snap-type: x proximity; }
   @media (pointer: fine) {
@@ -118,7 +118,7 @@
   .recent-card { position: relative; min-width: 0; scroll-snap-align: start; }
   .recent-open { display: block; width: 100%; text-align: start; padding: 0;
     border: 0; background: transparent; }
-  .recent-art { display: grid; place-items: center; overflow: hidden; aspect-ratio: 1;
+  .recent-art { display: grid; place-items: center; overflow: hidden; aspect-ratio: 1; max-height: 8rem;
     border-radius: .45rem; background: color-mix(in srgb, var(--tile-accent) 21%, var(--tile-surface));
     font-size: 1.8rem; }
   .recent-art > * { grid-area: 1 / 1; }
@@ -217,6 +217,8 @@ const session = Math.random().toString(36).slice(2);
 let sequence = 0, busy = false, state = null, views = [], sourceBase = [];
 const pending = new Map();
 const covers = new Map(), coverRetry = new Map();
+const artworkStoragePrefix = 'symcon-music-artwork-v1:';
+const artworkStorageIndex = artworkStoragePrefix + 'index';
 let coverLoading = false, cardBusy = 0, sliderEditingUntil = 0, outputSignature = '';
 let playbackRevision = 0, playbackRefreshPending = false, preferredCover = '';
 let playbackPollPending = false, retryPlaybackPollAt = 0;
@@ -502,9 +504,62 @@ function closePlaybackDetail() {
     setTimeout(loadCover, 0);
 }
 
+function validArtwork(image) {
+    return typeof image === 'string' && /^data:image\/(jpeg|png|webp|gif|x-icon|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(image);
+}
+
+function savedArtwork(ref) {
+    if (typeof ref !== 'string' || !/^[a-f0-9]{64}$/.test(ref)) return '';
+    try {
+        const item = localStorage.getItem(artworkStoragePrefix + ref);
+        if (!item) return '';
+        const separator = item.indexOf('\n');
+        if (separator < 1 || Number(item.slice(0, separator)) <= Date.now()) return '';
+        const image = item.slice(separator + 1);
+        return validArtwork(image) ? image : '';
+    } catch {
+        return '';
+    }
+}
+
+function rememberArtwork(ref, image) {
+    if (!/^[a-f0-9]{64}$/.test(ref) || !validArtwork(image)) return;
+    try {
+        const now = Date.now();
+        const expires = now + 86400000;
+        const data = expires + '\n' + image;
+        if (data.length > 1572864) return;
+        const existing = JSON.parse(localStorage.getItem(artworkStorageIndex) || '[]');
+        let size = data.length;
+        const next = [{ref, size, expires}];
+        for (const item of Array.isArray(existing) ? existing : []) {
+            if (typeof item?.ref !== 'string' || !/^[a-f0-9]{64}$/.test(item.ref) || item.ref === ref) continue;
+            if (item.expires <= now || next.length >= 32 || !Number.isSafeInteger(item.size) ||
+                item.size < 1 || size + item.size > 1572864) {
+                localStorage.removeItem(artworkStoragePrefix + item.ref);
+                continue;
+            }
+            size += item.size;
+            next.push(item);
+        }
+        localStorage.setItem(artworkStoragePrefix + ref, data);
+        localStorage.setItem(artworkStorageIndex, JSON.stringify(next));
+    } catch {
+        // Some embedded browsers disable storage. The in-page cache still works.
+    }
+}
+
 function coverFor(item) {
-    return covers.get(item.cover) || (typeof item.cover === 'string' &&
-        /^https:\/\/[a-z][a-z0-9.-]*\.[a-z]{2,}(?=[:/])/i.test(item.cover) ? item.cover : '');
+    const ref = item.cover;
+    if (!covers.has(ref)) {
+        const saved = savedArtwork(ref);
+        if (saved) {
+            if (covers.size >= 16) covers.delete(covers.keys().next().value);
+            covers.set(ref, saved);
+        }
+    }
+    return covers.get(ref) || (typeof ref === 'string' &&
+        /^https:\/\/[a-z][a-z0-9.-]*\.[a-z]{2,}(?=[:/])/i.test(ref) ? ref : '');
 }
 
 function coverImage(src, label) {
@@ -766,6 +821,7 @@ async function loadCover(confirmedPlayback = false) {
         }
         if (covers.size >= 16) covers.delete(covers.keys().next().value);
         covers.set(ref, reply.image);
+        rememberArtwork(ref, reply.image);
         coverRetry.delete(ref);
         if (state) renderOutputs(state.outputs);
     } catch {
@@ -1033,6 +1089,11 @@ function watchCatalogImage(row, image, item) {
         if (cached) showCatalogImage(image, cached);
         return;
     }
+    const saved = savedArtwork(ref);
+    if (saved) {
+        showCatalogImage(image, saved);
+        return;
+    }
     catalogImages.set(row, {image, ref, visible: !catalogObserver, radio: item.source_id === 'radio'});
     catalogObserver?.observe(row);
     if (!catalogObserver) scheduleCatalogArtwork();
@@ -1066,8 +1127,9 @@ async function loadCatalogArtwork() {
     let image = '';
     try {
         const reply = await send('cover', {ref});
-        if (typeof reply.image === 'string' && /^data:image\/(jpeg|png|webp|gif|x-icon|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(reply.image)) {
+        if (validArtwork(reply.image)) {
             image = reply.image;
+            rememberArtwork(ref, image);
         }
     } catch {
         // A missing image must never affect the playable result.

@@ -37,6 +37,8 @@ Bei der **Ersteinrichtung** am Handy nach dem WLAN zuerst Name und Raum eingeben
 
 Alben und Titel zeigen in der Suche ihre Cover aus LMS oder Plex. Radiosender zeigen das Logo aus Radio Browser, sofern verfügbar. Bei leerem Suchfeld zeigt **Zuletzt gehört** die jüngsten Starts aus der Musikzentrale und verfügbare zuletzt gehörte Alben der ausgewählten Musikserver. Ein Tipp aufs Album öffnet dessen Titel. **▶** startet die Wiedergabe auf der gewählten Ausgabe.
 
+Die Anzeige hält geladene Bilder bis zu 24 Stunden im Browser vor. Symcon hält kleine Vorschaubilder zusätzlich im Arbeitsspeicher bereit, wenn der Browser das Speichern einschränkt.
+
 Die Musikzentrale sucht und steuert direkt vom Symcon-Server aus. Für diese Funktionen kann der ESP ausgeschaltet bleiben. Der ausgewählte Player muss den Audiostream im Netzwerk erreichen können. Bei geschütztem LMS dient ein Player desselben Servers als Ausgabe. Bose SoundTouch verwendet eine direkte HTTP-Quelle und wird einzeln angesteuert. Sonos und LMS unterstützen ihre jeweiligen Gruppen. Bei Plex enthalten direkte Dateilinks zum ausgewählten Player den Plex-Token. Die Kachel selbst erhält weder Dateilinks noch Zugangsdaten.
 
 ### ESP-Geräte
