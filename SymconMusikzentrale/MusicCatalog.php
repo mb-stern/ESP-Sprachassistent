@@ -8,9 +8,10 @@ use RuntimeException;
 final class MusicCatalog
 {
     public const RADIO = ['id' => 'radio', 'name' => 'Radio Browser', 'provider' => 'radio'];
-    private const KINDS = ['artist' => ['artists', 'artist', 8], 'album' => ['albums', 'album', 9], 'track' => ['titles', 'title', 10]];
+    private const KINDS = ['artist' => ['artists', 'artist', 8], 'album' => ['albums', 'album', 9],
+        'track' => ['titles', 'title', 10], 'playlist' => ['playlists', 'playlist', 15]];
     private const PAGE = 30;
-    private const QUEUE = 50;
+    public const QUEUE_LIMIT = 50;
     private MusicNetwork $network;
 
     public function __construct(MusicNetwork $network)
@@ -51,7 +52,7 @@ final class MusicCatalog
         throw $failure ?? new RuntimeException('Radio Browser ist gerade nicht erreichbar.');
     }
 
-    private static function catalogId(string $id, bool $radio = false): string
+    public static function catalogId(string $id, bool $radio = false): string
     {
         $pattern = $radio ? '~\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z~i' : '~\A[0-9]{1,18}\z~';
         if (!preg_match($pattern, $id)) throw new RuntimeException('Ungültige Musikauswahl.');
@@ -71,7 +72,19 @@ final class MusicCatalog
         }
         if (!isset(self::KINDS[$kind])) return [[], false];
         [$command, , $plexType] = self::KINDS[$kind];
-        if ($source['provider'] === 'plex') {
+        if ($parentKind === 'playlist') {
+            [$rows, $more] = $this->playlistTracks($source, self::catalogId($parent), $offset, $limit);
+        } elseif ($source['provider'] === 'plex' && $kind === 'playlist') {
+            $result = $this->plex($source, '/playlists?playlistType=audio&type=15');
+            $matches = array_values(array_filter($result['Metadata'] ?? [], static function (array $row) use ($query): bool {
+                if (($row['playlistType'] ?? '') !== 'audio') return false;
+                $title = (string) ($row['title'] ?? '');
+                return $query === '' || (function_exists('mb_stripos') ? mb_stripos($title, $query, 0, 'UTF-8') !== false
+                    : stripos($title, $query) !== false);
+            }));
+            $rows = array_slice($matches, $offset, $limit);
+            $more = count($matches) > $offset + $limit;
+        } elseif ($source['provider'] === 'plex') {
             $parameters = ['X-Plex-Container-Start' => $offset, 'X-Plex-Container-Size' => $limit + 1];
             if ($parent !== '') {
                 $path = '/library/metadata/' . self::catalogId($parent) .
@@ -94,14 +107,20 @@ final class MusicCatalog
             $more = isset($result['count']) ? (int) $result['count'] > $offset + $limit : count($rows) > $limit;
         }
         $rows = array_filter(array_slice($rows, 0, $limit), static fn ($r) => isset($r['id']) || isset($r['ratingKey']));
-        return [array_values(array_map(fn ($r) => $this->result($source, $kind, $r), $rows)), $more];
+        $items = [];
+        foreach ($rows as $index => $row) {
+            $item = $this->result($source, $kind, $row);
+            if ($parentKind === 'playlist') $item['playlist_position'] = $offset + $index;
+            $items[] = $item;
+        }
+        return [$items, $more];
     }
 
     private function result(array $source, string $kind, array $row): array
     {
         $title = (string) ($row['title'] ?? $row[match ($kind) {
-            'artist' => 'artist', 'album' => 'album', 'station' => 'name', default => 'title'
-        }] ?? '');
+            'artist' => 'artist', 'album' => 'album', 'station' => 'name', 'playlist' => 'playlist', default => 'title'
+        }] ?? $row['name'] ?? '');
         if ($kind === 'album' && $source['provider'] === 'lms') {
             $album = trim((string) ($row['album'] ?? ''));
             $title = $album !== '' ? $album : ($title !== '' ? $title : 'Album ohne Titel');
@@ -124,13 +143,13 @@ final class MusicCatalog
         if ($source['provider'] === 'radio') {
             return MusicNetwork::mediaUrl((string) ($row['favicon'] ?? ''));
         }
-        if ($kind !== 'album' && $kind !== 'track') return '';
+        if (!in_array($kind, ['album', 'track', 'playlist'], true)) return '';
         if ($source['provider'] === 'plex') {
-            $thumb = (string) (($row['thumb'] ?? '') ?: ($row['parentThumb'] ?? ''));
+            $thumb = (string) (($row['thumb'] ?? '') ?: (($row['parentThumb'] ?? '') ?: ($row['composite'] ?? '')));
             $local = MusicNetwork::localResource($source['url'], $thumb);
             $path = (string) parse_url($local, PHP_URL_PATH);
             if (MusicNetwork::sameOrigin($local, $source['url']) &&
-                preg_match('~\A/library/metadata/[0-9]+/thumb(?:/[0-9]+)?\z~', $path)) {
+                preg_match('~\A/(?:library/metadata/[0-9]+/thumb|playlists/[0-9]+/composite)(?:/[0-9]+)?\z~', $path)) {
                 return $source['url'] . '/photo/:/transcode?' . http_build_query([
                     'url' => $path, 'width' => 192, 'height' => 192, 'upscale' => 0,
                 ], '', '&', PHP_QUERY_RFC3986);
@@ -142,6 +161,29 @@ final class MusicCatalog
             return $source['url'] . '/music/' . $id . '/cover_192x192_p.jpg';
         }
         return MusicNetwork::mediaUrl((string) ($row['artwork_url'] ?? ''));
+    }
+
+    private function playlistTracks(array $source, string $id, int $offset, int $limit): array
+    {
+        if ($source['provider'] === 'lms') {
+            $result = $this->network->lms($source, '', ['playlists', 'tracks', $offset, $limit + 1,
+                'playlist_id:' . $id, 'tags:atldocjJu']);
+            $rows = $result['playlisttracks_loop'] ?? [];
+            $total = $result['count'] ?? null;
+        } else {
+            $result = $this->plex($source, '/playlists/' . $id . '/items?' . http_build_query([
+                'X-Plex-Container-Start' => $offset, 'X-Plex-Container-Size' => $limit + 1,
+            ], '', '&', PHP_QUERY_RFC3986));
+            $rows = $result['Metadata'] ?? [];
+            $total = $result['totalSize'] ?? null;
+        }
+        return [array_slice($rows, 0, $limit), $total === null ? count($rows) > $limit : (int) $total > $offset + $limit];
+    }
+
+    public function playlistArtwork(array $source, string $id): string
+    {
+        [$tracks] = $this->playlistTracks($source, self::catalogId($id), 0, 1);
+        return $this->artwork($source, 'track', $tracks[0] ?? []);
     }
 
     public function recentAlbums(array $source): array
@@ -190,7 +232,7 @@ final class MusicCatalog
         return ['results' => $rows, 'source_errors' => [], 'page_size' => self::PAGE, 'has_more' => $more];
     }
 
-    public function playbackItems(array $source, string $kind, string $id, bool $shuffle): array
+    public function playbackItems(array $source, string $kind, string $id, bool $shuffle, ?bool &$playlistLimited = null): array
     {
         $id = self::catalogId($id, $source['provider'] === 'radio');
         if ($source['provider'] === 'radio') {
@@ -200,27 +242,39 @@ final class MusicCatalog
             if (($station['stationuuid'] ?? '') !== $id || $url === '') throw new RuntimeException('Der Radiosender liefert keine abspielbare Adresse.');
             return [$this->result($source, $kind, $station) + ['url' => $url]];
         }
-        if (!isset(self::KINDS[$kind])) throw new RuntimeException('Bitte einen Musiktitel, ein Album oder einen Interpreten auswählen.');
+        if (!isset(self::KINDS[$kind])) throw new RuntimeException('Bitte einen Musiktitel, ein Album, einen Interpreten oder eine Playlist auswählen.');
         $items = [];
+        $playlistLimited = false;
+        if ($kind === 'playlist') {
+            [$tracks, $playlistLimited] = $this->playlistTracks($source, $id, 0, self::QUEUE_LIMIT);
+        }
         if ($source['provider'] === 'lms') {
-            [$name] = self::KINDS['track'];
-            $args = [$name, 0, self::QUEUE, $kind . '_id:' . $id, 'tags:atldocjJ'];
-            if ($kind === 'album') $args[] = 'sort:tracknum';
-            $response = $this->network->lms($source, '', $args);
-            foreach ($response['titles_loop'] ?? [] as $track) {
+            if ($kind !== 'playlist') {
+                [$name] = self::KINDS['track'];
+                $args = [$name, 0, self::QUEUE_LIMIT, $kind . '_id:' . $id, 'tags:atldocjJ'];
+                if ($kind === 'album') $args[] = 'sort:tracknum';
+                $response = $this->network->lms($source, '', $args);
+                $tracks = $response['titles_loop'] ?? [];
+            }
+            foreach ($tracks as $track) {
+                if ($kind === 'playlist' && !preg_match('/\A[0-9]{1,18}\z/', (string) ($track['id'] ?? ''))) continue;
                 $trackId = self::catalogId((string) $track['id']);
+                $url = $kind === 'playlist' ? MusicNetwork::mediaUrl((string) ($track['url'] ?? '')) : '';
                 $items[] = $this->result($source, 'track', $track) + [
-                    'url' => $source['url'] . '/music/' . $trackId . '/download',
+                    'url' => $url ?: $source['url'] . '/music/' . $trackId . '/download',
                     'format' => (string) ($track['type'] ?? ''),
                     'cover_url' => $source['url'] . '/music/' . $trackId . '/cover.jpg',
                     'duration' => (float) ($track['duration'] ?? 0),
                 ];
             }
         } else {
-            $suffix = match ($kind) { 'artist' => '/allLeaves', 'album' => '/children', default => '' };
-            $reply = $this->plex($source, '/library/metadata/' . $id . $suffix .
-                '?X-Plex-Container-Start=0&X-Plex-Container-Size=' . self::QUEUE);
-            foreach ($reply['Metadata'] ?? [] as $track) {
+            if ($kind !== 'playlist') {
+                $suffix = match ($kind) { 'artist' => '/allLeaves', 'album' => '/children', default => '' };
+                $reply = $this->plex($source, '/library/metadata/' . $id . $suffix .
+                    '?X-Plex-Container-Start=0&X-Plex-Container-Size=' . self::QUEUE_LIMIT);
+                $tracks = $reply['Metadata'] ?? [];
+            }
+            foreach ($tracks as $track) {
                 $media = $track['Media'][0] ?? [];
                 $part = $media['Part'][0] ?? [];
                 $url = MusicNetwork::localResource($source['url'], (string) ($part['key'] ?? ''));

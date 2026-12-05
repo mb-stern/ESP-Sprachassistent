@@ -17,7 +17,8 @@ class SymconMusikzentrale extends IPSModule
 {
     private const MODULE = '{B9C3C7D5-C578-445A-A123-D2774902CDD0}';
     private const SPEAKER = '{AC4EC68E-0577-4D25-B53E-C43E9857FC74}';
-    private const KINDS = ['artist', 'album', 'track', 'station'];
+    private const KINDS = ['artist', 'album', 'track', 'station', 'playlist'];
+    private const FAVORITE_KINDS = ['album', 'station', 'playlist'];
     private const COMMANDS = ['start', 'pause', 'stop', 'previous', 'next'];
     private const PLAYBACK_METADATA = ['title', 'album', 'artist', 'station', 'radio_text', 'uri', 'cover_url', 'playback_source'];
     private ?MusicNetwork $network = null;
@@ -29,7 +30,7 @@ class SymconMusikzentrale extends IPSModule
             $this->RegisterPropertyString($property, '[]');
             $this->RegisterAttributeString('Applied' . $property, '');
         }
-        foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SonosSatellites', 'RecentPlayback'] as $attribute) {
+        foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SonosSatellites', 'RecentPlayback', 'Favorites'] as $attribute) {
             $this->RegisterAttributeString($attribute, '{}');
         }
         $this->RegisterTimer('MusicStatus', 0, 'MUSIKZENTRALE_UpdatePlayback($_IPS["TARGET"]);');
@@ -1225,7 +1226,7 @@ class SymconMusikzentrale extends IPSModule
         return $mime === '' ? '' : 'data:' . $mime . ';base64,' . base64_encode($image);
     }
 
-    private static function RecentKey(array $item): string
+    private static function CatalogKey(array $item): string
     {
         return $item['source_id'] . ':' . $item['kind'] . ':' . $item['id'];
     }
@@ -1240,7 +1241,7 @@ class SymconMusikzentrale extends IPSModule
             $entry['title'] = $entry['album'];
         }
         $recent = $this->Attribute('RecentPlayback');
-        $key = self::RecentKey($entry);
+        $key = self::CatalogKey($entry);
         unset($recent[$key]);
         $this->Store('RecentPlayback', array_slice([$key => $entry] + $recent, 0, 24, true));
     }
@@ -1261,10 +1262,58 @@ class SymconMusikzentrale extends IPSModule
         for ($index = 0; $index < 8 && count($recent) < 12; ++$index) {
             foreach ($sources as $id => $source) {
                 $item = $native[$id]['items'][$index] ?? null;
-                if ($item !== null) $recent[self::RecentKey($item)] ??= $item;
+                if ($item !== null) $recent[self::CatalogKey($item)] ??= $item;
             }
         }
         return $this->CatalogArtwork(array_slice(array_values($recent), 0, 12), $sources);
+    }
+
+    private function Favorites(array $sources): array
+    {
+        $items = [];
+        foreach ($this->Attribute('Favorites') as $item) {
+            $source = $sources[$item['source_id']] ?? null;
+            if ($source === null) continue;
+            $item['source_name'] = $source['name'];
+            $items[] = $item;
+        }
+        return $this->CatalogArtwork($items, $sources);
+    }
+
+    private function SetFavorite(array $input, array $sources, MusicCatalog $catalog): array
+    {
+        $sourceId = self::Text($input['source_id'] ?? null);
+        $source = $sources[$sourceId] ?? throw new RuntimeException('Musikquelle fehlt.');
+        $kind = $input['kind'] ?? '';
+        $enabled = $input['enabled'] ?? null;
+        if (!in_array($kind, self::FAVORITE_KINDS, true) || !is_bool($enabled) ||
+            ($kind === 'station') !== ($source['provider'] === 'radio')) {
+            throw new RuntimeException('Bitte einen Sender, ein Album oder eine Playlist wählen.');
+        }
+        $id = MusicCatalog::catalogId(self::Text($input['id'] ?? null), $kind === 'station');
+        $item = ['source_id' => $sourceId, 'kind' => $kind, 'id' => $id];
+        $key = self::CatalogKey($item);
+        $favorites = $this->Attribute('Favorites');
+        if (!$enabled) {
+            unset($favorites[$key]);
+        } elseif (!isset($favorites[$key])) {
+            if (count($favorites) >= 48) throw new RuntimeException('Die Favoriten-Reihe hat bereits 48 Einträge.');
+            $item['title'] = self::Text($input['title'] ?? null);
+            $artist = $input['artist'] ?? '';
+            $item['artist'] = $artist === '' ? '' : self::Text($artist);
+            $ref = $input['cover'] ?? '';
+            $art = is_string($ref) ? ($this->BufferArray('CatalogCoverReferences')[$ref] ?? []) : [];
+            if (($art['source'] ?? '') === $sourceId) {
+                $item['browse_art'] = $art['url'];
+            } elseif ($kind === 'playlist') {
+                try {
+                    $item['browse_art'] = $catalog->playlistArtwork($source, $id);
+                } catch (RuntimeException) {}
+            }
+            $favorites[$key] = $item;
+        }
+        $this->Store('Favorites', $favorites);
+        return ['favorites' => $this->Favorites($sources)];
     }
 
     private function State(array $sources, array $targets): array
@@ -1288,6 +1337,7 @@ class SymconMusikzentrale extends IPSModule
                 'available' => ($seen[$t['id']]['state'] ?? '') !== 'unavailable',
             ], $permitted)),
             'outputs' => $this->Outputs($targets),
+            'favorites' => $this->Favorites($sources),
         ];
     }
 
@@ -1421,7 +1471,12 @@ class SymconMusikzentrale extends IPSModule
             throw new RuntimeException('Für geschützte LMS-Dateien bitte einen Player dieses LMS auswählen.');
         }
         $id = self::Text($input['id'] ?? null);
-        $items = $catalog->playbackItems($source, $kind, $id, ($input['shuffle'] ?? false) === true);
+        $shuffle = ($input['shuffle'] ?? false) === true;
+        $nativePlaylist = $kind === 'playlist' && !$shuffle && $source['provider'] === 'lms' &&
+            $master['provider'] === 'lms' && ($master['source_id'] ?? '') === $source['id']
+            ? MusicCatalog::catalogId($id) : '';
+        $playlistLimited = false;
+        $items = $nativePlaylist !== '' ? [] : $catalog->playbackItems($source, $kind, $id, $shuffle, $playlistLimited);
         if ($master['provider'] === 'bose' && array_filter($items, static fn ($i) => !str_starts_with($i['url'], 'http://'))) {
             throw new RuntimeException('Diese Bose-Schnittstelle benötigt eine direkte HTTP-Quelle.');
         }
@@ -1429,15 +1484,17 @@ class SymconMusikzentrale extends IPSModule
             $credentials = array_intersect_key($source, array_flip(['provider', 'url', 'user', 'password', 'token']));
             $this->AirPlayTarget($master, 'play', ['tracks' => $items, 'source' => $credentials, 'source_id' => $source['id']]);
         } else {
-            $master = $this->PlayExistingOutputs($outputs, $targetIds, $targets, $source, $items, $api);
+            $master = $this->PlayExistingOutputs($outputs, $targetIds, $targets, $source, $items, $api, $nativePlaylist);
         }
         if ($kind === 'station') $this->Store('LastRadio', ['id' => $id, 'kind' => $kind, 'source_id' => $source['id'], 'target_ids' => $targetIds]);
-        $this->RememberRecent($items[0], $kind, $id);
+        if ($items !== []) $this->RememberRecent($items[0], $kind, $id);
         $selection = $this->Attribute('Selection');
         $selection['targets'] = $targetIds;
         $this->Store('Selection', $selection);
         $this->QueuePlaybackRefresh($master['id']);
-        return ['target_id' => $master['id']];
+        $result = ['target_id' => $master['id']];
+        if ($playlistLimited) $result['message'] = 'Die ersten ' . MusicCatalog::QUEUE_LIMIT . ' Titel der Playlist werden abgespielt.';
+        return $result;
     }
 
     private function AirPlayStatus(array $target): array
@@ -1447,7 +1504,7 @@ class SymconMusikzentrale extends IPSModule
         ];
     }
 
-    private function PlayExistingOutputs(array $outputs, array $targetIds, array $targets, array $source, array $items, MusicPlayers $api): array
+    private function PlayExistingOutputs(array $outputs, array $targetIds, array $targets, array $source, array $items, MusicPlayers $api, string $lmsPlaylist = ''): array
     {
         $master = $outputs[0];
         $previous = [];
@@ -1484,7 +1541,7 @@ class SymconMusikzentrale extends IPSModule
                 $master = $previousLeader;
             }
         }
-        $api->play($master, $lms, $source, $items);
+        $api->play($master, $lms, $source, $items, $lmsPlaylist);
         if ($master['provider'] === 'sonos') $this->RememberSonosPause($master['id'], false);
         if ($master['provider'] === 'bose') {
             $queues = $this->BufferArray('QueueBose');
@@ -1662,6 +1719,8 @@ class SymconMusikzentrale extends IPSModule
             case 'recent':
                 $ids = self::Ids($input['source_ids'] ?? null, $sources, true);
                 return ['results' => $this->RecentAlbums(array_intersect_key($sources, array_fill_keys($ids, true)), $catalog)];
+            case 'favorite':
+                return $this->SetFavorite($input, $sources, $catalog);
             case 'refresh':
                 if (isset($input['target_id'])) {
                     $target = $this->Player($targets, self::Text($input['target_id']));
@@ -1692,12 +1751,14 @@ class SymconMusikzentrale extends IPSModule
                 $kind = $input['kind'] ?? '';
                 if (!in_array($kind, ['all', ...self::KINDS], true)) throw new RuntimeException('Unbekannter Suchfilter.');
                 $ids = self::Ids($input['source_ids'] ?? null, $sources);
-                $page = $catalog->search(array_intersect_key($sources, array_fill_keys($ids, true)), $kind, self::Text($input['query'] ?? null, 160), self::Offset($input));
+                $query = $input['query'] ?? null;
+                $page = $catalog->search(array_intersect_key($sources, array_fill_keys($ids, true)), $kind,
+                    $kind === 'playlist' && $query === '' ? '' : self::Text($query, 160), self::Offset($input));
                 $page['results'] = $this->CatalogArtwork($page['results'], $sources);
                 return $page;
             case 'browse':
                 $kind = $input['kind'] ?? '';
-                if (!in_array($kind, ['artist', 'album'], true)) throw new RuntimeException('Nur Interpreten und Alben lassen sich öffnen.');
+                if (!in_array($kind, ['artist', 'album', 'playlist'], true)) throw new RuntimeException('Dieser Treffer hat keine Titelliste.');
                 $source = $sources[self::Text($input['source_id'] ?? null)] ?? throw new RuntimeException('Musikquelle fehlt.');
                 $page = $catalog->browse($source, $kind, self::Text($input['id'] ?? null), self::Offset($input));
                 $page['results'] = $this->CatalogArtwork($page['results'], $sources);

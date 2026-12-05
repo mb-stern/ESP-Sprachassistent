@@ -354,10 +354,13 @@ final class MusicPlayers
         return $header . '<item id="0" parentID="0" restricted="1">' . $text . '</item></DIDL-Lite>';
     }
 
-    public function play(array $target, array $lms, array $source, array $items): void
+    public function play(array $target, array $lms, array $source, array $items, string $lmsPlaylist = ''): void
     {
-        $item = $items[0];
         if ($target['provider'] === 'lms') {
+            if ($lmsPlaylist !== '') {
+                $this->net->lms($lms, $target['uid'], ['playlistcontrol', 'cmd:load', 'playlist_id:' . $lmsPlaylist]);
+                return;
+            }
             foreach ($items as $index => $track) {
                 if ($source['id'] === ($target['source_id'] ?? '') && $source['provider'] === 'lms') {
                     $args = ['playlistcontrol', 'cmd:' . ($index === 0 ? 'load' : 'add'), 'track_id:' . $track['id']];
@@ -368,6 +371,7 @@ final class MusicPlayers
             }
             return;
         }
+        $item = $items[0];
         if ($target['provider'] === 'bose' || $item['kind'] === 'station') {
             if ($target['provider'] === 'bose') $this->requireStandaloneBose($target);
             $uri = $item['url'];
