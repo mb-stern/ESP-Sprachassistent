@@ -86,8 +86,8 @@ final class MusicCatalog
         } else {
             $filter = $parent === '' ? 'search:' . $query : $parentKind . '_id:' . self::catalogId($parent);
             $args = [$command, $offset, $limit + 1, $filter];
-            if ($kind === 'track') $args[] = 'tags:atl';
-            if ($kind === 'album') $args[] = 'tags:la';
+            if ($kind === 'track') $args[] = 'tags:atlcjJ';
+            if ($kind === 'album') $args[] = 'tags:lajK';
             if ($kind === 'track' && $parentKind === 'album') $args[] = 'sort:tracknum';
             $result = $this->network->lms($source, '', $args);
             $rows = $result[$command . '_loop'] ?? [];
@@ -106,7 +106,7 @@ final class MusicCatalog
             $album = trim((string) ($row['album'] ?? ''));
             $title = $album !== '' ? $album : ($title !== '' ? $title : 'Album ohne Titel');
         }
-        return [
+        $result = [
             'id' => (string) ($row['stationuuid'] ?? $row['ratingKey'] ?? $row['id']),
             'kind' => $kind,
             'title' => $title,
@@ -114,6 +114,50 @@ final class MusicCatalog
             'album' => (string) ($row['parentTitle'] ?? $row['album'] ?? ''),
             'source_id' => $source['id'], 'source_name' => $source['name'],
         ];
+        $art = $this->artwork($source, $kind, $row);
+        if ($art !== '') $result['browse_art'] = $art;
+        return $result;
+    }
+
+    private function artwork(array $source, string $kind, array $row): string
+    {
+        if ($source['provider'] === 'radio') {
+            return MusicNetwork::mediaUrl((string) ($row['favicon'] ?? ''));
+        }
+        if ($kind !== 'album' && $kind !== 'track') return '';
+        if ($source['provider'] === 'plex') {
+            $thumb = (string) (($row['thumb'] ?? '') ?: ($row['parentThumb'] ?? ''));
+            $local = MusicNetwork::localResource($source['url'], $thumb);
+            $path = (string) parse_url($local, PHP_URL_PATH);
+            if (MusicNetwork::sameOrigin($local, $source['url']) &&
+                preg_match('~\A/library/metadata/[0-9]+/thumb(?:/[0-9]+)?\z~', $path)) {
+                return $source['url'] . '/photo/:/transcode?' . http_build_query([
+                    'url' => $path, 'width' => 192, 'height' => 192, 'upscale' => 0,
+                ], '', '&', PHP_QUERY_RFC3986);
+            }
+            return MusicNetwork::sameOrigin($local, $source['url']) ? '' : MusicNetwork::mediaUrl($thumb);
+        }
+        $id = (string) (($row['coverid'] ?? '') ?: ($row['artwork_track_id'] ?? ''));
+        if ($id !== '' && $id !== '0' && preg_match('/\A[0-9a-z_-]{1,64}\z/i', $id)) {
+            return $source['url'] . '/music/' . $id . '/cover_192x192_p.jpg';
+        }
+        return MusicNetwork::mediaUrl((string) ($row['artwork_url'] ?? ''));
+    }
+
+    public function recentAlbums(array $source): array
+    {
+        if ($source['provider'] === 'lms') {
+            $reply = $this->network->lms($source, '', ['albums', 0, 8, 'sort:recentlyplayed', 'tags:lajK'], 1800);
+            $rows = $reply['albums_loop'] ?? [];
+        } elseif ($source['provider'] === 'plex') {
+            $reply = $this->plex($source, '/library/all?type=9&sort=lastViewedAt%3Adesc&X-Plex-Container-Start=0&X-Plex-Container-Size=8');
+            $rows = array_filter($reply['Metadata'] ?? [], static fn ($row) => (int) ($row['lastViewedAt'] ?? 0) > 0);
+        } else {
+            return [];
+        }
+        $rows = array_filter(array_slice($rows, 0, 8), static fn ($row) =>
+            preg_match('/\A[0-9]{1,18}\z/', (string) ($row['id'] ?? $row['ratingKey'] ?? '')) === 1);
+        return array_values(array_map(fn ($row) => $this->result($source, 'album', $row), $rows));
     }
 
     public function search(array $sources, string $kind, string $query, int $offset): array
@@ -160,7 +204,7 @@ final class MusicCatalog
         $items = [];
         if ($source['provider'] === 'lms') {
             [$name] = self::KINDS['track'];
-            $args = [$name, 0, self::QUEUE, $kind . '_id:' . $id, 'tags:atldo'];
+            $args = [$name, 0, self::QUEUE, $kind . '_id:' . $id, 'tags:atldocjJ'];
             if ($kind === 'album') $args[] = 'sort:tracknum';
             $response = $this->network->lms($source, '', $args);
             foreach ($response['titles_loop'] ?? [] as $track) {

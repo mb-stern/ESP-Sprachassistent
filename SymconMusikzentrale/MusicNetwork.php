@@ -45,7 +45,49 @@ class MusicNetwork
         return $url;
     }
 
+    public static function sameOrigin(string $url, string $base): bool
+    {
+        if (self::mediaUrl($url) === '') return false;
+        $origin = static function (string $value): array {
+            $parts = parse_url($value);
+            $scheme = $parts['scheme'] ?? '';
+            return [$scheme, strtolower($parts['host'] ?? ''), $parts['port'] ?? ($scheme === 'https' ? 443 : 80)];
+        };
+        return $origin($url) === $origin($base);
+    }
+
     public function request(string $url, ?string $body = null, array $headers = [], array $auth = [], int $milliseconds = 3000, int $limit = 2097152): array
+    {
+        return $this->transfer($url, $body, $headers, $auth, $milliseconds, $limit);
+    }
+
+    public function publicArtwork(string $url): array
+    {
+        for ($hop = 0; $hop < 3; ++$hop) {
+            $host = (string) parse_url($url, PHP_URL_HOST);
+            $port = parse_url($url, PHP_URL_SCHEME) === 'https' ? 443 : 80;
+            if (self::mediaUrl($url) === '' || str_contains($url, '\\') ||
+                !preg_match('/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/i', $host) ||
+                (parse_url($url, PHP_URL_PORT) ?? $port) !== $port) break;
+            $address = '';
+            foreach (@gethostbynamel($host) ?: [] as $candidate) {
+                $flags = FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+                if (defined('FILTER_FLAG_GLOBAL_RANGE')) $flags |= constant('FILTER_FLAG_GLOBAL_RANGE');
+                if (!filter_var($candidate, FILTER_VALIDATE_IP, $flags) ||
+                    preg_match('/\A(?:100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|19[28]\.(?:0|18|19)\.|(?:22[4-9]|23[0-9]|24[0-9]|25[0-5])\.)/', $candidate)) continue;
+                $address = $candidate;
+                break;
+            }
+            if ($address === '') break;
+            // Pin the connection and repeat the public-address check for redirects.
+            $response = $this->transfer($url, null, [], [], 1400, 393216, "$host:$port:$address");
+            if (!isset($response['redirect'])) return $response;
+            $url = $response['redirect'];
+        }
+        throw new RuntimeException('Das öffentliche Bild ist gerade nicht verfügbar.');
+    }
+
+    private function transfer(string $url, ?string $body, array $headers, array $auth, int $milliseconds, int $limit, string $resolve = ''): array
     {
         if (!function_exists('curl_init') || self::mediaUrl($url) === '') {
             throw new RuntimeException('Die HTTP-Verbindung konnte nicht vorbereitet werden.');
@@ -63,6 +105,7 @@ class MusicNetwork
                 return strlen($chunk);
             },
         ];
+        if ($resolve !== '') $options[CURLOPT_RESOLVE] = [$resolve];
         if ($body !== null) {
             $options[CURLOPT_POST] = true;
             $options[CURLOPT_POSTFIELDS] = $body;
@@ -74,6 +117,10 @@ class MusicNetwork
         curl_setopt_array($client, $options);
         $success = curl_exec($client);
         $code = curl_getinfo($client, CURLINFO_RESPONSE_CODE);
+        if ($resolve !== '' && $success !== false && $code >= 300 && $code < 400) {
+            $redirect = curl_getinfo($client, CURLINFO_REDIRECT_URL);
+            if (is_string($redirect) && $redirect !== '') return ['redirect' => $redirect];
+        }
         if ($success === false || $code < 200 || $code >= 300) {
             $code = (int) $code;
             throw new RuntimeException($code === 401 || $code === 403 ? 'Zugangsdaten prüfen.' :

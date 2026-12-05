@@ -29,7 +29,7 @@ class SymconMusikzentrale extends IPSModule
             $this->RegisterPropertyString($property, '[]');
             $this->RegisterAttributeString('Applied' . $property, '');
         }
-        foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SonosSatellites'] as $attribute) {
+        foreach (['Sources', 'Players', 'Selection', 'LastRadio', 'SonosSatellites', 'RecentPlayback'] as $attribute) {
             $this->RegisterAttributeString($attribute, '{}');
         }
         $this->RegisterTimer('MusicStatus', 0, 'MUSIKZENTRALE_UpdatePlayback($_IPS["TARGET"]);');
@@ -1121,14 +1121,45 @@ class SymconMusikzentrale extends IPSModule
         return $result;
     }
 
-    private function Cover(string $reference, array $targets): string
+    private function CatalogArtwork(array $items, array $sources): array
     {
+        $references = $this->BufferArray('CatalogCoverReferences');
+        foreach ($items as &$item) {
+            $source = $item['source_id'];
+            $url = $item['browse_art'] ?? '';
+            unset($item['browse_art']);
+            if ($url === '' || !isset($sources[$source])) continue;
+            $reference = hash('sha256', 'catalog|' . $source . '|' . $url);
+            unset($references[$reference]);
+            $references[$reference] = ['source' => $source, 'url' => $url];
+            $item['cover'] = $reference;
+        }
+        unset($item);
+        $this->StoreBuffer('CatalogCoverReferences', array_slice($references, -256, null, true));
+        return $items;
+    }
+
+    private function Cover(string $reference, array $targets, array $sources): string
+    {
+        $catalog = $this->BufferArray('CatalogCoverReferences')[$reference] ?? null;
+        if ($catalog !== null) {
+            $source = $sources[$catalog['source']] ?? null;
+            if ($source === null) return '';
+            $url = $catalog['url'];
+            if ($source['provider'] !== 'radio' && MusicNetwork::sameOrigin($url, $source['url'])) {
+                $headers = $source['provider'] === 'plex' && !empty($source['token']) ? ['X-Plex-Token: ' . $source['token']] : [];
+                $reply = $this->Network()->request($url, null, $headers, $source, 1500, 393216);
+            } else {
+                $reply = $this->Network()->publicArtwork($url);
+            }
+            return self::ImageData($reply, true);
+        }
         $stored = $this->BufferArray('CoverReferences')[$reference] ?? null;
         if ($stored === null) return '';
         $target = $this->Player($targets, $stored['target']);
         $source = $this->Server($target);
         $headers = [];
-        foreach ($this->Sources() as $server) {
+        foreach ($sources as $server) {
             if (!in_array($server['provider'], ['lms', 'plex'], true) ||
                 parse_url($stored['url'], PHP_URL_SCHEME) !== parse_url($server['url'], PHP_URL_SCHEME) ||
                 parse_url($stored['url'], PHP_URL_HOST) !== parse_url($server['url'], PHP_URL_HOST) ||
@@ -1142,16 +1173,68 @@ class SymconMusikzentrale extends IPSModule
                 break;
             }
         }
-        $reply = $this->Network()->request($stored['url'], null, $headers, $source, 1900, 524288);
+        return self::ImageData($this->Network()->request($stored['url'], null, $headers, $source, 1900, 524288));
+    }
+
+    private static function ImageData(array $reply, bool $catalog = false): string
+    {
         $image = $reply['body'];
         $mime = match (true) {
             str_starts_with($image, "\xff\xd8\xff") => 'image/jpeg',
             str_starts_with($image, "\x89PNG\r\n\x1a\n") => 'image/png',
             str_starts_with($image, 'GIF87a'), str_starts_with($image, 'GIF89a') => 'image/gif',
             str_starts_with($image, 'RIFF') && substr($image, 8, 4) === 'WEBP' => 'image/webp',
+            $catalog && str_starts_with($image, "\x00\x00\x01\x00") => 'image/x-icon',
             default => '',
         };
+        if ($catalog && $mime === '' && str_starts_with(strtolower($reply['content_type'] ?? ''), 'image/svg+xml')) {
+            try {
+                if (MusicNetwork::xml($image)->getName() === 'svg') $mime = 'image/svg+xml';
+            } catch (RuntimeException) {}
+        }
         return $mime === '' ? '' : 'data:' . $mime . ';base64,' . base64_encode($image);
+    }
+
+    private static function RecentKey(array $item): string
+    {
+        return $item['source_id'] . ':' . $item['kind'] . ':' . $item['id'];
+    }
+
+    private function RememberRecent(array $item, string $kind, string $id): void
+    {
+        $entry = array_intersect_key($item, array_fill_keys(['source_id', 'source_name', 'kind', 'id',
+            'title', 'artist', 'album', 'browse_art'], true));
+        if ($kind === 'album' && !empty($entry['album'])) {
+            $entry['kind'] = 'album';
+            $entry['id'] = $id;
+            $entry['title'] = $entry['album'];
+        }
+        $recent = $this->Attribute('RecentPlayback');
+        $key = self::RecentKey($entry);
+        unset($recent[$key]);
+        $this->Store('RecentPlayback', array_slice([$key => $entry] + $recent, 0, 24, true));
+    }
+
+    private function RecentAlbums(array $sources, MusicCatalog $catalog): array
+    {
+        $native = $this->BufferArray('RecentAlbumCache');
+        $recent = array_filter($this->Attribute('RecentPlayback'), static fn ($item) => isset($sources[$item['source_id']]));
+        foreach ($sources as $id => $source) {
+            if ($source['provider'] === 'radio' || ($native[$id]['time'] ?? 0) > time() - 60) continue;
+            $items = $native[$id]['items'] ?? [];
+            try {
+                $items = $catalog->recentAlbums($source);
+            } catch (RuntimeException) {}
+            $native[$id] = ['time' => time(), 'items' => $items];
+        }
+        $this->StoreBuffer('RecentAlbumCache', array_intersect_key($native, $this->Sources()));
+        for ($index = 0; $index < 8 && count($recent) < 12; ++$index) {
+            foreach ($sources as $id => $source) {
+                $item = $native[$id]['items'][$index] ?? null;
+                if ($item !== null) $recent[self::RecentKey($item)] ??= $item;
+            }
+        }
+        return $this->CatalogArtwork(array_slice(array_values($recent), 0, 12), $sources);
     }
 
     private function State(array $sources, array $targets): array
@@ -1319,6 +1402,7 @@ class SymconMusikzentrale extends IPSModule
             $master = $this->PlayExistingOutputs($outputs, $targetIds, $targets, $source, $items, $api);
         }
         if ($kind === 'station') $this->Store('LastRadio', ['id' => $id, 'kind' => $kind, 'source_id' => $source['id'], 'target_ids' => $targetIds]);
+        $this->RememberRecent($items[0], $kind, $id);
         $selection = $this->Attribute('Selection');
         $selection['targets'] = $targetIds;
         $this->Store('Selection', $selection);
@@ -1544,7 +1628,10 @@ class SymconMusikzentrale extends IPSModule
             case 'playback':
                 return ['outputs' => $this->Outputs($targets)];
             case 'cover':
-                return ['image' => $this->Cover(self::Text($input['ref'] ?? null, 70), $targets)];
+                return ['image' => $this->Cover(self::Text($input['ref'] ?? null, 70), $targets, $sources)];
+            case 'recent':
+                $ids = self::Ids($input['source_ids'] ?? null, $sources, true);
+                return ['results' => $this->RecentAlbums(array_intersect_key($sources, array_fill_keys($ids, true)), $catalog)];
             case 'refresh':
                 if (isset($input['target_id'])) {
                     $target = $this->Player($targets, self::Text($input['target_id']));
@@ -1575,12 +1662,16 @@ class SymconMusikzentrale extends IPSModule
                 $kind = $input['kind'] ?? '';
                 if (!in_array($kind, ['all', ...self::KINDS], true)) throw new RuntimeException('Unbekannter Suchfilter.');
                 $ids = self::Ids($input['source_ids'] ?? null, $sources);
-                return $catalog->search(array_intersect_key($sources, array_fill_keys($ids, true)), $kind, self::Text($input['query'] ?? null, 160), self::Offset($input));
+                $page = $catalog->search(array_intersect_key($sources, array_fill_keys($ids, true)), $kind, self::Text($input['query'] ?? null, 160), self::Offset($input));
+                $page['results'] = $this->CatalogArtwork($page['results'], $sources);
+                return $page;
             case 'browse':
                 $kind = $input['kind'] ?? '';
                 if (!in_array($kind, ['artist', 'album'], true)) throw new RuntimeException('Nur Interpreten und Alben lassen sich öffnen.');
                 $source = $sources[self::Text($input['source_id'] ?? null)] ?? throw new RuntimeException('Musikquelle fehlt.');
-                return $catalog->browse($source, $kind, self::Text($input['id'] ?? null), self::Offset($input));
+                $page = $catalog->browse($source, $kind, self::Text($input['id'] ?? null), self::Offset($input));
+                $page['results'] = $this->CatalogArtwork($page['results'], $sources);
+                return $page;
             case 'play':
                 return $this->PlaySelection($input, $sources, $targets, $catalog, $api);
             case 'radio':
