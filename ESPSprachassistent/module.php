@@ -539,6 +539,8 @@ class ESPSprachassistent extends IPSModule
         if (trim($this->ReadPropertyString('Address')) === '') {
             return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         }
+        // Keep the static LMS download below the device-specific panels.
+        $lmsDownload = array_pop($form['actions']);
         try {
             $status = $this->DeviceStatus();
             if (!$hasCentre) {
@@ -631,6 +633,7 @@ class ESPSprachassistent extends IPSModule
             $form['actions'][1]['caption'] = $error->getMessage();
             $form['actions'][2]['caption'] = $this->DeviceSummary([]);
         }
+        $form['actions'][] = $lmsDownload;
         return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
