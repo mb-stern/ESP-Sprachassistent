@@ -109,19 +109,11 @@
   .result-main { display: flex; align-items: center; gap: .55rem; min-width: 0; }
   .result-main > div { min-width: 0; }
   .result-cover { width: 2.6rem; height: 2.6rem; flex: none; object-fit: contain; border-radius: .3rem; }
-  #recentItems { --recent-gap: .55rem;
-    display: grid; grid-auto-flow: column; grid-auto-columns: clamp(7rem, 31%, 9rem);
-    gap: var(--recent-gap); overflow-x: auto; padding: .2rem .15rem .45rem; margin: 0;
+  #recentItems { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(7rem, 31%, 9rem);
+    gap: .55rem; overflow-x: auto; padding: .2rem .15rem .45rem; margin: 0;
     list-style: none; scroll-snap-type: x proximity; }
   @media (pointer: fine) {
-    #recentItems { grid-auto-columns: calc((100% - 2 * var(--recent-gap)) / 3);
-      overflow-y: hidden; scroll-padding-inline: .15rem; scroll-snap-type: x mandatory; }
-  }
-  @media (pointer: fine) and (max-width: 340px) {
-    #recentItems { grid-auto-columns: calc((100% - var(--recent-gap)) / 2); }
-  }
-  @media (pointer: fine) and (min-width: 620px) {
-    #recentItems { grid-auto-columns: calc((100% - 3 * var(--recent-gap)) / 4); }
+    #recentItems { overflow-y: hidden; }
   }
   .recent-card { position: relative; min-width: 0; scroll-snap-align: start; }
   .recent-open { display: block; width: 100%; text-align: start; padding: 0;
@@ -236,11 +228,13 @@ let playbackDetail = null;
 let playErrorTimer = 0;
 const catalogImages = new Map(), catalogArtCache = new Map();
 let catalogLoading = false, recentPending = false, recentSourceKey = '', recentAt = 0, viewGeneration = 0;
+let catalogArtTimer = 0;
 const catalogObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
     for (const entry of entries) {
         const art = catalogImages.get(entry.target);
         if (art) art.visible = entry.isIntersecting;
     }
+    if (entries.some(entry => entry.isIntersecting)) scheduleCatalogArtwork();
 }) : null;
 const outputLabels = {playing: 'Spielt', buffering: 'Lädt', paused: 'Pausiert',
     stopped: 'Gestoppt', unavailable: 'Nicht erreichbar', error: 'Wiedergabefehler'};
@@ -1028,7 +1022,8 @@ function showCatalogImage(image, src) {
     image.hidden = false;
 }
 
-function watchCatalogImage(row, image, ref) {
+function watchCatalogImage(row, image, item) {
+    const ref = item.cover;
     if (typeof ref !== 'string' || !/^[a-f0-9]{64}$/.test(ref)) return;
     image.alt = '';
     image.decoding = 'async';
@@ -1038,8 +1033,9 @@ function watchCatalogImage(row, image, ref) {
         if (cached) showCatalogImage(image, cached);
         return;
     }
-    catalogImages.set(row, {image, ref, visible: !catalogObserver});
+    catalogImages.set(row, {image, ref, visible: !catalogObserver, radio: item.source_id === 'radio'});
     catalogObserver?.observe(row);
+    if (!catalogObserver) scheduleCatalogArtwork();
 }
 
 function forgetCatalogImages(container) {
@@ -1050,10 +1046,20 @@ function forgetCatalogImages(container) {
     }
 }
 
+function scheduleCatalogArtwork() {
+    if (catalogArtTimer || !catalogImages.size) return;
+    catalogArtTimer = setTimeout(() => {
+        catalogArtTimer = 0;
+        void loadCatalogArtwork();
+    }, 25);
+}
+
 async function loadCatalogArtwork() {
     if (!state || catalogLoading || coverLoading || busy || cardBusy || playbackRefreshPending ||
         playbackDetail || touchInProgress() || document.hidden) return;
-    const wanted = [...catalogImages].find(([row, art]) => art.visible && !row.closest('[hidden]'));
+    const visible = ([row, art]) => art.visible && !row.closest('[hidden]');
+    const candidates = [...catalogImages];
+    const wanted = candidates.find(entry => !entry[1].radio && visible(entry)) || candidates.find(visible);
     if (!wanted) return;
     const ref = wanted[1].ref;
     catalogLoading = true;
@@ -1075,6 +1081,7 @@ async function loadCatalogArtwork() {
             if (image) showCatalogImage(art.image, image);
         }
         catalogLoading = false;
+        scheduleCatalogArtwork();
     }
 }
 
@@ -1111,7 +1118,7 @@ function renderRecent(items) {
         open.append(art, title, subtitle);
         row.append(open, playNow);
         list.append(row);
-        watchCatalogImage(row, image, item.cover);
+        watchCatalogImage(row, image, item);
     }
     el('recentPanel').hidden = items.length === 0;
 }
@@ -1213,7 +1220,7 @@ function appendResults(list, items, view) {
         main.append(image, details);
         row.append(main, actions);
         list.append(row);
-        watchCatalogImage(row, image, item.cover);
+        watchCatalogImage(row, image, item);
     }
 }
 
