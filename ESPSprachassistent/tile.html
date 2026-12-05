@@ -109,9 +109,20 @@
   .result-main { display: flex; align-items: center; gap: .55rem; min-width: 0; }
   .result-main > div { min-width: 0; }
   .result-cover { width: 2.6rem; height: 2.6rem; flex: none; object-fit: contain; border-radius: .3rem; }
-  #recentItems { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(7rem, 31%, 9rem);
-    gap: .55rem; overflow-x: auto; padding: .2rem .15rem .45rem; margin: 0;
+  #recentItems { --recent-gap: .55rem;
+    display: grid; grid-auto-flow: column; grid-auto-columns: clamp(7rem, 31%, 9rem);
+    gap: var(--recent-gap); overflow-x: auto; padding: .2rem .15rem .45rem; margin: 0;
     list-style: none; scroll-snap-type: x proximity; }
+  @media (pointer: fine) {
+    #recentItems { grid-auto-columns: calc((100% - 2 * var(--recent-gap)) / 3);
+      overflow-y: hidden; scroll-padding-inline: .15rem; scroll-snap-type: x mandatory; }
+  }
+  @media (pointer: fine) and (max-width: 340px) {
+    #recentItems { grid-auto-columns: calc((100% - var(--recent-gap)) / 2); }
+  }
+  @media (pointer: fine) and (min-width: 620px) {
+    #recentItems { grid-auto-columns: calc((100% - 3 * var(--recent-gap)) / 4); }
+  }
   .recent-card { position: relative; min-width: 0; scroll-snap-align: start; }
   .recent-open { display: block; width: 100%; text-align: start; padding: 0;
     border: 0; background: transparent; }
