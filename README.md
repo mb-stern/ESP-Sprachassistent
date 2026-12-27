@@ -127,7 +127,11 @@ Unter **Firmware-Update für alle ESPs** als Administrator die reguläre Firmwar
 
 ### Zweite lokale KI-Prüfung testen
 
-Ab Firmware 0.50.105 lässt sich unter **Geräteeinstellungen** pro ESP die zweite lokale KI-Prüfung aktivieren. Sie ist anfangs aus. Unter **Letzte Weckwortprüfungen** zeigt die Kachel die lokale Entscheidung, die Rechenzeit und gegebenenfalls das separate OpenAI-Ergebnis. Ein lokaler Treffer ist noch kein bestätigter Weckruf. Die Zähler gelten seit dem Neustart.
+Ab Firmware 0.50.105 lässt sich die **Zweite lokale KI-Prüfung (Test)** unter **Für alle ESPs → Ton und Weckwort** gemeinsam einstellen. Sie ist anfangs aus. Die OpenAI-Prüfung bleibt unabhängig davon einstellbar.
+
+Für eine Ausnahme ändere den Schalter beim jeweiligen ESP unter **Geräteeinstellungen** und speichere mit **Übernehmen**. Entferne das Häkchen unter **Ausnahmen für dieses Gerät**, um wieder den gemeinsamen Wert zu verwenden.
+
+Unter **Letzte Weckwortprüfungen** zeigt die Kachel die lokale Entscheidung, die Rechenzeit und gegebenenfalls das separate OpenAI-Ergebnis. Ein lokaler Treffer ist noch kein bestätigter Weckruf. Die Zähler gelten seit dem Neustart.
 
 Für einen Vergleich bei laufendem Radio die Sprachprüfung und die Empfindlichkeit gleich lassen und nur die zweite KI umschalten. **Sprachprüfung → Aus** überspringt die OpenAI-Gegenprüfung. Dann entfällt auch die automatische Anhebung der lokalen Empfindlichkeit um zehn Punkte. Durchgelassene Treffer starten weiterhin ein Online-Gespräch.
 

@@ -2462,7 +2462,7 @@ class ESPSprachassistent extends IPSModule
 
     private const COMMON = ['location','timezone','voice','web_search','auto_memory','idle_seconds',
         'volume','gain','automatic_gain','enabled','coordinate','sensitivity','wake_tone',
-        'noise_guard_mode','speech_volume','sonos_speech_volume'];
+        'verify_local','noise_guard_mode','speech_volume','sonos_speech_volume'];
 
     private function Rules(): array
     {
@@ -2899,6 +2899,9 @@ class ESPSprachassistent extends IPSModule
                     $row[] = ['type'=>'Label','caption'=>implode(' · ', $labels)];
                 }
                 $rows[] = ['type'=>'RowLayout','items'=>$row];
+                if ($name === 'verify_local') {
+                    $rows[] = ['type'=>'Label','caption'=>'Die zweite lokale Prüfung läuft vor der Sprachprüfung. Die OpenAI-Einstellung bleibt unverändert.'];
+                }
                 $this->ExceptionFields($exceptions, $devices, $prefix, $caption, $rule);
             }
             if ($title === 'Grundwerte') array_push($items, ...$rows);
