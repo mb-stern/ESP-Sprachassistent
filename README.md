@@ -53,3 +53,7 @@ Ist Version 0.1.2 bereits auf dem LMS-Server aktiv, kannst du sie weiterverwende
 Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstatus. Unter **Firmware-Update** kannst du reguläre Updates und Nextcloud-Testversionen prüfen und installieren. Der reguläre Kanal ist in der Firmware fest auf GitHub eingestellt. Für Testversionen kannst du einen optionalen HTTPS-Freigabelink zum Ordner oder die direkte Adresse zu `ota-test.json` eintragen. Unter **Nextcloud-Diagnose** kannst du eine separate Freigabe für Diagnose-Uploads hinterlegen.
 
 Jeder gekoppelte ESP stellt automatisch eine eigene Gerätekachel bereit. In der **Gerätekonfiguration** werden Änderungen direkt übernommen. **Firmware-Update** prüft und installiert reguläre Updates und Testversionen und zeigt den Fortschritt. Verbindungsstatus und Weckwortprüfungen aktualisieren sich automatisch. Als Symcon-Administrator kannst du in der Kachel auch neue Zugangsdaten und optionale Nextcloud-Freigaben eintragen. Zum Bearbeiten werden leere Felder angezeigt.
+
+## Unterstützung
+
+[Weiterentwicklung über PayPal unterstützen](https://paypal.me/mbstern)

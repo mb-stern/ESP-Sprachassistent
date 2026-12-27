@@ -568,12 +568,14 @@ class ESPSprachassistent extends IPSModule
     public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
+        $support = array_shift($form['actions']);
         foreach ($form['elements'] as $index => $element) {
             if (($element['name'] ?? '') === 'MusicCentreID') {
                 $form['elements'][$index]['options'] = $this->CentreOptions();
             }
         }
         if (trim($this->ReadPropertyString('Address')) === '') {
+            $form['actions'][] = $support;
             return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         }
         // Keep the static LMS download below the device-specific panels.
@@ -677,6 +679,7 @@ class ESPSprachassistent extends IPSModule
             ]];
         }
         $form['actions'][] = $lmsDownload;
+        $form['actions'][] = $support;
         return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
