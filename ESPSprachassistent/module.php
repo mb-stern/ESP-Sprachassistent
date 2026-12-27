@@ -2226,15 +2226,13 @@ class ESPSprachassistent extends IPSModule
             $controls = [];
             if ($key !== $this->InstanceID) {
                 $device = $this->Members()[$key];
-                $controls[] = ['type' => 'ExpansionPanel', 'caption' => 'Verbindung und Musikzentrale', 'items' => [
-                    ['type'=>'ValidationTextBox','name'=>'MemberIP','caption'=>'Adresse','value'=>$device['Address']],
+                $controls[] = ['type' => 'ExpansionPanel', 'caption' => 'Verbindung',
+                    'expanded'=>$this->At($key, fn() => !$this->HasConfirmedPairing()), 'items' => [
+                    ['type'=>'ValidationTextBox','name'=>'MemberIP','caption'=>'Lokale Adresse des ESP-Lautsprechers','value'=>$device['Address']],
                     ['type'=>'PasswordTextBox','name'=>'MemberPassword','caption'=>'Neues Web-Passwort (leer behält das bisherige)'],
                     ['type'=>'Select','name'=>'MemberCentre','caption'=>'Musikzentrale (optional)','value'=>$device['MusicCentreID'],'visible'=>$this->At($key, fn() => $this->SharedCentre() === null),
                         'options'=>$this->At($key, fn() => $this->CentreOptions())]
                 ]];
-            } else {
-                $form['elements'][] = ['type'=>'ExpansionPanel','caption'=>'Verbindung · ' . $this->DeviceTileName(),
-                    'items'=>$deviceForm['elements']];
             }
             $controls = array_merge($deviceForm['actions'], $controls);
             $managed = $this->At($key, fn() => $this->ManagedAccess());
@@ -2252,7 +2250,17 @@ class ESPSprachassistent extends IPSModule
                     $v = $m[1] . 'ESPVOICE_DeviceFormAction($id, ' . $key . ', "' . $m[2] . '", json_encode([' . ($m[3] ?? '') . ']));';
                 }
             });
-            $panels[] = ['type'=>'ExpansionPanel','caption'=>$this->At($key, fn() => $this->DeviceTileName() .
+            // Keep the original instance property names for the first ESP.
+            if ($key === $this->InstanceID) {
+                $connection = $deviceForm['elements'];
+                if ($this->HasConfirmedPairing()) {
+                    $connection = array_values(array_filter($connection, static fn($field) => $field['type'] !== 'Label'));
+                }
+                $controls[] = ['type'=>'ExpansionPanel','caption'=>'Verbindung',
+                    'expanded'=>!$this->HasConfirmedPairing(),'items'=>$connection];
+            }
+            $panels[] = ['type'=>'ExpansionPanel','expanded'=>$this->At($key, fn() => !$this->HasConfirmedPairing()),
+                'caption'=>$this->At($key, fn() => $this->DeviceTileName() .
                 ' · ' . $this->DReadPropertyString('Address')), 'items'=>$controls];
         }
         $overview = [];
