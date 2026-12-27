@@ -103,7 +103,7 @@ Gerätename, Raum, Ziel der Sprachausgabe und Stummschaltung bleiben immer indiv
 
 ### Gemeinsame Zugänge und Nextcloud
 
-Unter **Gemeinsame Verbindungen und Zugänge** lassen sich Musikzentrale, OpenAI-Schlüssel, MCP-Adresse mit Token, Nextcloud-Testlink und Diagnosefreigabe unabhängig voneinander zentral hinterlegen. Pro Zugang kannst du einzelne Geräte ausnehmen. Die Eingabe eines zentralen Zugangs ist freiwillig. Bestehende Schlüssel werden nicht aus den ESPs ausgelesen. Trage sie für die zentrale Verwendung einmal in Symcon ein. Die Kachel enthält keine Eingabefelder für die zentralen Zugänge.
+Unter **Für alle ESPs** zeigt die Übersicht, wie viele ESPs den jeweiligen Zugang gespeichert haben. Die Anzeige unterscheidet gespeicherte Werte und bestätigte Verbindungen. Unter **OpenAI, MCP und Nextcloud für alle ändern** lassen sich Musikzentrale, OpenAI-Schlüssel, MCP-Adresse mit Token, Nextcloud-Testlink und Diagnosefreigabe unabhängig voneinander zentral hinterlegen. Pro Zugang kannst du einzelne Geräte ausnehmen. Die Eingabe eines zentralen Zugangs ist freiwillig. Bestehende Schlüssel werden nicht aus den ESPs ausgelesen. Trage sie für die zentrale Verwendung einmal in Symcon ein. Die Kachel enthält keine Eingabefelder für die zentralen Zugänge.
 
 Symcon speichert diese Werte in Instanzattributen. Schütze die Symcon-Installation und ihre Sicherungen entsprechend. Die Übertragung erfolgt über die bestehende lokale HTTP-Verbindung zum gekoppelten ESP. Verwende dafür ein vertrauenswürdiges Netz. Die Bestätigung der Übertragung ersetzt keinen Verbindungstest beim jeweiligen Dienst. Unter **OpenAI und MCP** am jeweiligen Gerät kannst du die Verbindungen prüfen.
 

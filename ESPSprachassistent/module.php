@@ -607,7 +607,22 @@ class ESPSprachassistent extends IPSModule
         try {
             $status = $this->DeviceStatus();
             $paired = $this->LinkConfirmed($status);
-            if ($paired) $this->RememberFields($status);
+            if ($paired) {
+                $this->RememberFields($status);
+                // Internal to GetConfigurationForm. Keep share URLs out of the summary.
+                $form['accessSnapshot'] = [
+                    'openai'=>$status['key_set'] ?? $status['key_saved'] ?? null,
+                    'mcp'=>$status['symcon']['token_saved'] ?? null,
+                    'endpoint'=>$status['symcon']['endpoint'] ?? '',
+                    'connected'=>!empty($status['mcp_diagnostics']['ok']) && !empty($status['symcon']['capabilities']['known']),
+                    'test'=>$status['update']['test']['url'] ?? null,
+                    'diag'=>$status['diagnostics_upload']['url'] ?? null
+                ];
+                foreach (['test','diag'] as $service) {
+                    $url = $form['accessSnapshot'][$service];
+                    if (is_string($url) && $url !== '') $form['accessSnapshot'][$service] = hash('sha256', $url);
+                }
+            }
             $pairing = (int) $this->DGetBuffer('PairingDeadline') > time();
             $attempted = $this->DGetBuffer('PairingAttempt') === $this->PairingKey();
             $form['actions'][0]['visible'] = !$paired && !$pairing && ($attempted || $this->HasConfirmedPairing());
@@ -663,7 +678,7 @@ class ESPSprachassistent extends IPSModule
                 if ($individual) $fields[] = ['type'=>'ExpansionPanel','caption'=>'Weitere Geräteeinstellungen','items'=>$individual];
                 $fields[] = ['type'=>'Label','name'=>'DeviceSettingsStatus','caption'=>''];
                 if (isset($copy)) $fields[] = $copy;
-                array_push($form['actions'], ...$fields);
+                $form['actions'][] = ['type'=>'ExpansionPanel','caption'=>'Geräteeinstellungen','items'=>$fields];
                 $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'OpenAI und MCP', 'items' => [
                     ...$this->AccessStatusFields($status),
                     ['type' => 'PasswordTextBox', 'name' => 'OpenAIInput', 'caption' => 'Neuer OpenAI-Schlüssel'],
@@ -727,7 +742,9 @@ class ESPSprachassistent extends IPSModule
             $field = $this->DeviceSettings($status)['voice_output'] ?? [];
             $this->DSetBuffer('Output', array_column($field['options'] ?? [], 'caption', 'value')[$field['value'] ?? ''] ?? '');
         }
-        $overview = $this->DeviceTileName($status) . ' · ' . $this->DGetBuffer('Activity') . ' · ' . $caption;
+        $overview = $this->DeviceTileName($status) . ' · ' . $this->DGetBuffer('Activity');
+        if ($this->DGetBuffer('LastFirmwareVersion') !== '') $overview .= ' · ' . $this->DGetBuffer('LastFirmwareVersion');
+        if ($shared !== '' && $shared !== 'Gemeinsame Einstellungen übernommen') $overview .= ' · ' . $shared;
         if ($overview !== $this->DGetBuffer('Overview')) {
             $this->DSetBuffer('Overview', $overview);
             $this->DUpdateFormField('Overview', 'caption', $overview);
@@ -2264,9 +2281,10 @@ class ESPSprachassistent extends IPSModule
             }
             if ($add) $items[] = ['type'=>'ExpansionPanel','caption'=>'ESP hinzufügen','expanded'=>true,'items'=>$add];
         }
-        $panels = [];
+        $panels = $snapshots = [];
         foreach ($this->ActiveKeys() as $key) {
             $deviceForm = json_decode($this->At($key, fn() => $this->OneForm()), true, 24, JSON_THROW_ON_ERROR);
+            $snapshots[$key] = $deviceForm['accessSnapshot'] ?? [];
             $support = array_pop($deviceForm['actions']);
             $download = array_pop($deviceForm['actions']);
             $controls = [];
@@ -2311,7 +2329,7 @@ class ESPSprachassistent extends IPSModule
                     $this->DeviceTileName() . ' · ' . ($this->HasConfirmedPairing() ? 'Status wird geprüft' : 'Kopplung ausstehend')),
                 'items'=>$controls];
         }
-        $shared = $this->SharedForm($panels);
+        $shared = $this->SharedForm($panels, $snapshots);
         $configuration = [...$items, ...$shared, ...array_values($panels)];
         $this->BindForm($configuration);
         array_unshift($form['elements'], ['type'=>'ValidationTextBox','name'=>'FormRevision','visible'=>false]);
@@ -2694,7 +2712,43 @@ class ESPSprachassistent extends IPSModule
         }
     }
 
-    private function SharedForm(array &$panels): array
+    private function AccessOverview(array $devices, array $snapshots, array $access): array
+    {
+        $labels = [];
+        $total = count($devices);
+        foreach (self::SERVICES as $service=>$caption) {
+            $saved = $unknown = $missing = $connected = [];
+            foreach ($devices as $device) {
+                $row = $snapshots[$device['key']] ?? [];
+                $value = $row[$service] ?? null;
+                if ($value === null) $unknown[] = $device['name'];
+                elseif ($value === '' || $value === false) $missing[] = $device['name'];
+                else $saved[] = $value;
+                if (!empty($row['connected'])) $connected[] = $device['name'];
+            }
+            if ($service === 'mcp') {
+                $caption = 'MCP-Token';
+                $endpoints = array_unique(array_filter(array_column($snapshots,'endpoint')));
+                if ($endpoints) {
+                    $address = count($endpoints) > 1 ? 'je Gerät unterschiedlich' : reset($endpoints);
+                    if (strpbrk($address, '?#@') !== false) $address = 'hinterlegt';
+                    $labels[] = ['type'=>'Label','caption'=>'MCP-Adresse · ' . $address];
+                }
+            }
+            $text = $caption . ' · ' . count($saved) . ' von ' . $total . ' gespeichert';
+            if (in_array($service,['test','diag'],true) && count($saved)>1)
+                $text .= count(array_unique($saved)) === 1 ? ' · gleicher Link' : ' · unterschiedliche Links';
+            if (isset($access[$service])) $text .= ' · zentral verwaltet';
+            if ($missing) $text .= ' · fehlt bei ' . implode(', ', $missing);
+            if ($unknown) $text .= ' · unbekannt bei ' . implode(', ', $unknown);
+            $labels[] = ['type'=>'Label','caption'=>$text];
+            if ($service === 'mcp' && $connected)
+                $labels[] = ['type'=>'Label','caption'=>'MCP zuletzt bestätigt · ' . implode(', ', $connected)];
+        }
+        return $labels;
+    }
+
+    private function SharedForm(array &$panels, array $snapshots): array
     {
         $rules = $this->Rules();
         $access = $this->AccessRules();
@@ -2751,22 +2805,31 @@ class ESPSprachassistent extends IPSModule
             elseif ($rows) $items[] = ['type'=>'ExpansionPanel','caption'=>$title,'items'=>$rows];
         }
         $services[] = $this->CentreField();
+        array_push($services, ...$this->AccessOverview($devices, $snapshots, $access));
+        $edits = [];
+        $endpoints = array_column($snapshots, 'endpoint');
+        $commonEndpoint = count($endpoints) === count($devices) && count(array_unique($endpoints)) === 1
+            && strpbrk($endpoints[0], '?#@') === false ? $endpoints[0] : '';
         $this->ExceptionFields($exceptions, $devices, 'Common_centre', 'Musikzentrale', $rules['centre'] ?? null);
         foreach (self::SERVICES as $name=>$caption) {
             $rule = $access[$name] ?? null;
             $prefix = 'Service_' . $name;
             $row = [];
             if ($name === 'mcp') $row[] = ['type'=>'ValidationTextBox','name'=>$prefix . '_endpoint',
-                'caption'=>'MCP-Adresse','value'=>$rule['endpoint'] ?? ''];
+                'caption'=>'MCP-Adresse','value'=>$rule['endpoint'] ?? $commonEndpoint];
             $row[] = ['type'=>'PasswordTextBox','name'=>$prefix . '_secret',
-                'caption'=>($name === 'mcp' ? 'MCP-Token' : $caption) . ($rule ? ' · hinterlegt' : '')];
-            $services[] = ['type'=>'RowLayout','items'=>$row];
+                'caption'=>($name === 'mcp' ? 'Neuer MCP-Token' : ($name === 'openai' ? 'Neuer OpenAI-Schlüssel' : $caption . ' · neuer Link'))];
+            $edits[] = ['type'=>'RowLayout','items'=>$row];
             $this->ExceptionFields($exceptions, $devices, $prefix, $caption, $rule);
         }
-        $items[] = ['type'=>'ExpansionPanel','caption'=>'Musikzentrale, OpenAI, MCP und Nextcloud','expanded'=>false,'items'=>[
-            ['type'=>'Label','caption'=>'Neue Zugänge werden auch an künftig gekoppelte ESPs übertragen. Leere Felder behalten bisherige Zugänge.'],
-            ...$services
-        ]];
+        array_splice($items, 1, 0, [
+            ...$services,
+            ['type'=>'ExpansionPanel','caption'=>'OpenAI, MCP und Nextcloud für alle ändern','items'=>[
+                ['type'=>'Label','caption'=>'Nur für neue gemeinsame Zugänge ausfüllen. Leere Schlüsselfelder und Links behalten die gespeicherten Werte.'],
+                ['type'=>'Label','caption'=>'Symcon verteilt neue Vorgaben auch an künftig gekoppelte ESPs. Bei einer neuen MCP-Adresse den Token mit eingeben.'],
+                ...$edits
+            ]]
+        ]);
         foreach ($devices as $device) {
             $id = $device['key'];
             $panels[$id]['items'][] = ['type'=>'ExpansionPanel','name'=>'Exceptions_' . $id,
@@ -2784,7 +2847,7 @@ class ESPSprachassistent extends IPSModule
             }
         }
         if ($reset) $items[] = ['type'=>'ExpansionPanel','caption'=>'Gemeinsame Vorgaben aufheben','items'=>$reset];
-        return [['type'=>'ExpansionPanel','caption'=>'Für alle ESPs','expanded'=>true,'items'=>$items]];
+        return [['type'=>'ExpansionPanel','caption'=>'Für alle ESPs','expanded'=>false,'items'=>$items]];
     }
 
     private function ExceptionFields(array &$exceptions, array $devices, string $prefix, string $caption, ?array $rule): void
