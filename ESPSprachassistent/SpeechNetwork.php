@@ -1,12 +1,12 @@
 <?php
 declare(strict_types=1);
 
-namespace SymconMusic;
+namespace EspSpeech;
 
 use RuntimeException;
 use SimpleXMLElement;
 
-class MusicNetwork
+class SpeechNetwork
 {
     public static function isLocalIp(string $address): bool
     {
@@ -61,32 +61,6 @@ class MusicNetwork
         return $this->transfer($url, $body, $headers, $auth, $milliseconds, $limit);
     }
 
-    public function publicArtwork(string $url): array
-    {
-        for ($hop = 0; $hop < 3; ++$hop) {
-            $host = (string) parse_url($url, PHP_URL_HOST);
-            $port = parse_url($url, PHP_URL_SCHEME) === 'https' ? 443 : 80;
-            if (self::mediaUrl($url) === '' || str_contains($url, '\\') ||
-                !preg_match('/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/i', $host) ||
-                (parse_url($url, PHP_URL_PORT) ?? $port) !== $port) break;
-            $address = '';
-            foreach (@gethostbynamel($host) ?: [] as $candidate) {
-                $flags = FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
-                if (defined('FILTER_FLAG_GLOBAL_RANGE')) $flags |= constant('FILTER_FLAG_GLOBAL_RANGE');
-                if (!filter_var($candidate, FILTER_VALIDATE_IP, $flags) ||
-                    preg_match('/\A(?:100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|19[28]\.(?:0|18|19)\.|(?:22[4-9]|23[0-9]|24[0-9]|25[0-5])\.)/', $candidate)) continue;
-                $address = $candidate;
-                break;
-            }
-            if ($address === '') break;
-            // Pin the connection and repeat the public-address check for redirects.
-            $response = $this->transfer($url, null, [], [], 1400, 393216, "$host:$port:$address");
-            if (!isset($response['redirect'])) return $response;
-            $url = $response['redirect'];
-        }
-        throw new RuntimeException('Das öffentliche Bild ist gerade nicht verfügbar.');
-    }
-
     private function transfer(string $url, ?string $body, array $headers, array $auth, int $milliseconds, int $limit, string $resolve = ''): array
     {
         if (!function_exists('curl_init') || self::mediaUrl($url) === '') {
@@ -138,16 +112,6 @@ class MusicNetwork
             throw new RuntimeException('Der Musikserver hat keine gültige Antwort geliefert.');
         }
         return $parsed;
-    }
-
-    public function radioHosts(): array
-    {
-        $hosts = [];
-        foreach ((function_exists('dns_get_record') ? @dns_get_record('_api._tcp.radio-browser.info', DNS_SRV) : []) ?: [] as $service) {
-            $host = rtrim((string) ($service['target'] ?? ''), '.');
-            if (preg_match('/\A[a-z0-9-]+\.api\.radio-browser\.info\z/i', $host)) $hosts[] = $host;
-        }
-        return array_slice(array_values(array_unique([...$hosts, 'de1.api.radio-browser.info', 'nl1.api.radio-browser.info'])), 0, 3);
     }
 
     public static function xml(string $payload): SimpleXMLElement
@@ -257,77 +221,6 @@ class MusicNetwork
         } finally {
             socket_close($socket);
         }
-    }
-
-    public function discoverAirPlay(): array
-    {
-        if (!function_exists('ZC_QueryServiceTypeEx') || !function_exists('ZC_QueryServiceEx')) return [];
-        $dns = IPS_GetInstanceListByModuleID('{780B2D48-916C-4D59-AD35-5A429B2355A5}')[0] ?? 0;
-        if ($dns === 0) return [];
-        $found = [];
-        foreach (self::bonjourServices($dns, '_raop._tcp', 1700, 5) as [$name, $address, $records]) {
-            $parts = explode('@', $name, 2);
-            $uid = count($parts) === 2 ? $parts[0] : ($records['pk'] ?? '');
-            if (!preg_match('/\A[0-9a-f:]{12,64}\z/i', $uid)) continue;
-            $key = str_replace(':', '', strtolower($uid));
-            $model = self::airPlayModel($records['am'] ?? $records['model'] ?? '');
-            $found[$key] = ['uid' => $uid, 'url' => $address, 'name' => trim($parts[1] ?? $name),
-                'model' => $model !== '' ? $model : ($found[$key]['model'] ?? '')];
-            if (count($found) >= 32) break;
-        }
-        $unidentified = array_filter($found, static fn ($receiver) => $receiver['model'] === '');
-        if ($unidentified !== []) {
-            foreach (self::bonjourServices($dns, '_airplay._tcp', 850, 2) as [, $address, $records]) {
-                $key = str_replace(':', '', strtolower($records['deviceid'] ?? ''));
-                if (!isset($unidentified[$key]) || $found[$key]['url'] !== $address) continue;
-                $found[$key]['model'] = self::airPlayModel($records['model'] ?? '');
-                if ($found[$key]['model'] !== '') unset($unidentified[$key]);
-                if ($unidentified === []) break;
-            }
-        }
-        return array_values($found);
-    }
-
-    private static function bonjourServices(int $dns, string $type, int $browseTimeout, int $resolveSeconds): iterable
-    {
-        $services = @ZC_QueryServiceTypeEx($dns, $type, 'local.', $browseTimeout) ?: [];
-        $deadline = microtime(true) + $resolveSeconds;
-        foreach ($services as $service) {
-            if (microtime(true) >= $deadline) break;
-            $name = $service['Name'] ?? '';
-            if (!is_string($name) || $name === '' || strlen($name) > 255) continue;
-            $rows = @ZC_QueryServiceEx($dns, $name, $type, 'local.', 550) ?: [];
-            foreach ($rows as $row) {
-                if ((int) ($row['Port'] ?? 0) < 1) continue;
-                $records = [];
-                foreach ($row['TXTRecords'] ?? [] as $record) {
-                    if (is_string($record) && str_contains($record, '=')) {
-                        [$key, $value] = explode('=', $record, 2);
-                        $records[strtolower($key)] = $value;
-                    }
-                }
-                foreach ($row['IPv4'] ?? [] as $address) {
-                    if (!is_string($address) || !self::isLocalIp($address)) continue;
-                    yield [$name, $address, $records];
-                    break 2;
-                }
-            }
-        }
-    }
-
-    private static function airPlayModel(string $model): string
-    {
-        $model = trim($model);
-        return match ($model) {
-            'AppleTV5,3' => 'Apple TV HD',
-            'AppleTV6,2' => 'Apple TV 4K (1. Gen.)',
-            'AppleTV11,1' => 'Apple TV 4K (2. Gen.)',
-            'AppleTV14,1' => 'Apple TV 4K (3. Gen.)',
-            'AudioAccessory5,1', 'AudioAccessorySingle5,1' => 'HomePod mini',
-            'AudioAccessory1,1', 'AudioAccessory1,2' => 'HomePod',
-            'AudioAccessory6,1' => 'HomePod (2. Gen.)',
-            default => preg_match('/\AAppleTV\d+,\d+\z/', $model) ? 'Apple TV' : $model,
-        };
     }
 
     public static function advertisement(string $packet, string $peer): array

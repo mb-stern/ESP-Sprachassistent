@@ -2,7 +2,7 @@
   "elements": [
     {"type": "ValidationTextBox", "name": "Address", "caption": "Lokale Adresse des ESP-Lautsprechers"},
     {"type": "PasswordTextBox", "name": "WebPassword", "caption": "Web-Passwort des ESP (optional)"},
-    {"type": "CheckBox", "name": "PreferredMusicTile", "caption": "Diesen ESP für die Musikzentrale bevorzugen"},
+    {"type": "Select", "name": "MusicCentreID", "caption": "Musikzentrale (optional)", "options": [{"caption": "Keine", "value": 0}]},
     {"type": "Label", "caption": "Symcon koppelt den ESP automatisch, sobald die Adresse übernommen ist."}
   ],
   "actions": [
