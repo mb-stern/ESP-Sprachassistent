@@ -91,9 +91,11 @@ Die Kachel zeigt alle ESPs gleichzeitig. Auf schmalen Bildschirmen stehen die Ge
 
 ### Gemeinsame Einstellungen und Ausnahmen
 
-Die Instanz zeigt Sprache, Lautstärke, Mikrofon und Weckwort direkt an. Bei unterschiedlichen Werten stehen die zuletzt gemeldeten Werte der einzelnen ESPs daneben. Ohne Häkchen bei **Gemeinsam** dient der angezeigte Wert als Vorschlag. Die bisherigen Gerätewerte bleiben erhalten.
+Unter **Für alle ESPs** stehen Stimme, Gesprächsnachlauf, Standort und Zeitzone. Symcon übernimmt beim ersten Abgleich übereinstimmende Werte für diese Einstellungen, Websuche, Erinnerungen, Abstimmung der ESPs, Sprachprüfung und Musikzentrale als gemeinsame Vorgaben. Unterschiedliche Werte bleiben erhalten. Änderungen oben gelten für alle Geräte ausser den festgelegten Ausnahmen.
 
-Für eine gemeinsame Stimme bei **Stimme** den Haken **Gemeinsam** setzen und die Stimme auswählen. Unter **Ausnahmen** beim jeweiligen ESP kannst du einzelne Werte ausnehmen. Änderungen in der Instanz mit dem normalen Symcon-Dialog übernehmen oder verwerfen. Solange das Formular bearbeitet wird, bleiben die Eingaben als temporärer Entwurf in Symcon. Nach 30 Minuten ohne Bearbeitung bitte das Formular neu öffnen. Die HTML-Kachel hat einen eigenen Speichervorgang. Individuelle Werte wie Name, Raum und Sprachausgabe stehen direkt im Abschnitt des jeweiligen ESPs. In der Kachel finden Administratoren die Ausnahmen direkt neben **Gemeinsam**.
+Öffne die Zeile eines ESPs für Name, Raum, Ausgabe, Lautstärke und Empfindlichkeit. Unter **Ausnahmen für dieses Gerät** kannst du eine gemeinsame Einstellung ausnehmen. Nach dem Übernehmen erscheint ihr eigener Wert am Gerät. **Gemeinsame Vorgaben aufheben** gibt eine Einstellung wieder für alle Geräte einzeln frei.
+
+In der Instanz gilt der normale Symcon-Speicherdialog. Der Entwurf verfällt nach 30 Minuten ohne Bearbeitung. Die HTML-Kachel hat einen eigenen Speichervorgang.
 
 Symcon speichert jede gemeinsame Vorgabe dauerhaft. Sie gilt auch für neu gekoppelte Geräte. Der Abgleich läuft unabhängig von geöffneten Menüs und der Visualisierung. Ein ESP, der offline ist, spricht oder ein Update installiert, holt den Abgleich später nach. Die Übersicht meldet die Übernahme, sobald der ESP die Werte zurückliefert. Beim Abschalten der gemeinsamen Vorgabe bleiben die zuletzt übertragenen Werte auf den Geräten.
 
