@@ -121,6 +121,6 @@ Vor dem Wechsel ein Symcon-Backup erstellen und die Instanz-IDs notieren. Zuerst
 
 ### Gemeinsame Kachel
 
-Die Gerätekonfiguration bleibt pro ESP separat. **Letzte Weckwortprüfungen** zeigt den Verlauf aller Geräte nach Uhrzeit mit ESP-Name, Wortlaut und Ergebnis. Pro Gerät werden bis zu 16 Einträge angezeigt.
+Die **ESP-Konfiguration** ist beim Öffnen eingeklappt. Aufklappen zeigt die einzelnen Geräte. Die Weckwortprüfungen bleiben auch bei eingeklappter Konfiguration sichtbar und werden weiter aktualisiert. **Letzte Weckwortprüfungen** zeigt den Verlauf aller Geräte nach Uhrzeit mit ESP-Name, Wortlaut und Ergebnis. Pro Gerät werden bis zu 16 Einträge angezeigt.
 
 Unter **Firmware-Update für alle ESPs** als Administrator die reguläre Firmware oder Testversion wählen und **Alle prüfen** drücken. Die Übersicht zeigt für jeden ESP die installierte Version und das Ergebnis. Vor dem Installieren werden die beteiligten Geräte mit ihrer jeweiligen Zielversion aufgelistet. Nicht erreichbare oder beschäftigte ESPs und Geräte ohne passendes Angebot werden übersprungen. Die Kachel bis zum Versand aller Aufträge offen lassen. Die Bestätigung des Neustarts erfolgt für jedes Gerät einzeln.

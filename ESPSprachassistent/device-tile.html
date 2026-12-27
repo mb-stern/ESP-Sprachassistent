@@ -65,7 +65,7 @@
             #history .words {grid-row:2;grid-column:1/-1}
         }
         .words { flex: 1; min-width: 7rem; overflow-wrap: anywhere; }
-        #speakers {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:.75rem;align-items:start}
+        #speakers {margin-top:.75rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:.75rem;align-items:start}
         article {min-width:0;border:1px solid var(--tile-border);padding:.75rem;border-radius:.6rem}
         article details,article section {margin-top:.55rem;padding:.6rem}
         article header small {color:var(--tile-accent)}
@@ -94,7 +94,10 @@
             <p id="shared-feedback" role="status"></p>
         </form>
     </details>
-    <div id="speakers"></div>
+    <details id="esp-config">
+        <summary>ESP-Konfiguration</summary>
+        <div id="speakers"></div>
+    </details>
     <details id="fleet-update" hidden>
         <summary>Firmware-Update für alle ESPs</summary>
         <label class="field">Version<select id="channel"><option value="regular">Regulär</option><option value="test">Testversion</option></select></label>
