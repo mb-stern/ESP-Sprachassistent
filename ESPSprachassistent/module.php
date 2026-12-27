@@ -958,17 +958,61 @@ class ESPSprachassistent extends IPSModule
         return ['type' => 'ExpansionPanel', 'caption' => 'Nextcloud-Diagnose', 'items' => [
             ['type' => 'ValidationTextBox', 'name' => 'DiagnosticsAddress', 'caption' => 'HTTPS-Freigabe des Diagnoseordners (optional)',
                 'value' => (string) ($upload['url'] ?? '')],
+            ['type' => 'Button', 'caption' => 'Freigabeadresse speichern',
+                'onClick' => 'ESPVOICE_ChangeDiagnostics($id, "address", $DiagnosticsAddress, false);'],
             ['type' => 'CheckBox', 'name' => 'DiagnosticsEnabled', 'caption' => 'Diagnose-Upload aktivieren',
-                'value' => (bool) ($upload['enabled'] ?? false)],
+                'value' => (bool) ($upload['enabled'] ?? false),
+                'onChange' => 'ESPVOICE_ChangeDiagnostics($id, "enabled", "", $DiagnosticsEnabled);'],
             ['type' => 'CheckBox', 'name' => 'DiagnosticsTraining', 'caption' => 'Weckworttraining',
-                'visible' => isset($upload['wake_training']), 'value' => (bool) ($upload['wake_training'] ?? false)],
+                'visible' => isset($upload['wake_training']), 'value' => (bool) ($upload['wake_training'] ?? false),
+                'enabled' => !empty($upload['active']) || !empty($upload['wake_training']),
+                'onChange' => 'ESPVOICE_ChangeDiagnostics($id, "wake_training", "", $DiagnosticsTraining);'],
             ['type' => 'Label', 'visible' => isset($upload['wake_training']), 'caption' => 'Bei bestätigten und abgewiesenen Prüfungen lädt der ESP den kurzen Audioausschnitt und die von OpenAI verstandenen Worte nach Nextcloud hoch. Der Ausschnitt kann auch Hintergrundgespräche enthalten (bis zu 2,28 Sekunden).'],
-            ['type' => 'Button', 'caption' => 'Diagnose-Einstellungen übernehmen',
-                'onClick' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled, null, $DiagnosticsTraining ?? null);'],
             ['type' => 'Label', 'name' => 'DiagnosticsUploadStatus', 'caption' => ''],
         ]];
     }
 
+    public function ChangeDiagnostics(string $field, string $address, bool $value): void
+    {
+        $status = [];
+        $message = '';
+        try {
+            $status = $this->PairedStatus()['diagnostics_upload'] ?? throw new RuntimeException('Diagnose nicht verfügbar.');
+            $url = (string) ($status['url'] ?? '');
+            $payload = match ($field) {
+                'address' => ['action' => 'configure_upload', 'url' => trim($address),
+                    'enabled' => trim($address) !== '' && !empty($status['enabled'])],
+                'enabled' => ['action' => 'configure_upload', 'url' => $url, 'enabled' => $value],
+                'wake_training' => ['action' => 'configure_wake_training', 'enabled' => $value],
+                default => throw new RuntimeException('Unbekannte Diagnose-Einstellung.'),
+            };
+            $status = $this->Api('/api/wake-diag', $payload, 5) + $status;
+            if ($field === 'wake_training') {
+                $this->SyncLegacyTrainingWords($status, $value);
+            }
+            $message = match ($field) {
+                'address' => 'Freigabeadresse gespeichert.',
+                'enabled' => !empty($status['active']) ? 'Diagnose-Upload aktiv.' : 'Diagnose-Upload aus.',
+                'wake_training' => !empty($status['wake_training']) ? 'Weckworttraining aktiv.' : 'Weckworttraining aus.',
+            };
+        } catch (RuntimeException $error) {
+            $message = $error->getMessage();
+            try {
+                $status = $this->PairedStatus()['diagnostics_upload'] ?? $status;
+            } catch (RuntimeException $unavailable) {
+                if (!$status) $this->ReloadForm();
+            }
+        }
+        if ($field === 'address' && isset($status['url'])) $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url']);
+        if (isset($status['enabled'])) $this->UpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
+        if (isset($status['wake_training'])) {
+            $this->UpdateFormField('DiagnosticsTraining', 'value', $status['wake_training']);
+            $this->UpdateFormField('DiagnosticsTraining', 'enabled', !empty($status['active']) || $status['wake_training']);
+        }
+        $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $message);
+    }
+
+    // Compatibility with forms still open during a module update.
     public function SaveDiagnosticsUpload(string $url, bool $enabled, ?bool $cloudWords = null, ?bool $training = null): void
     {
         $status = [];
