@@ -56,8 +56,9 @@
             .field { grid-template-columns: minmax(0, 1fr) minmax(4rem, 38%); font-size: .92rem; }
         }
         [hidden] { display: none !important; }
+        #localStats:not(:empty) {margin:.5rem 0;font-size:.9em;line-height:1.5}
         #history {max-height:26rem;overflow:auto}
-        #history li {display:grid;grid-template-columns:5rem minmax(7rem,1fr) minmax(9rem,2fr) auto;overflow-wrap:anywhere}
+        #history li {display:grid;grid-template-columns:5rem minmax(7rem,1fr) minmax(7rem,2fr) minmax(5rem,1fr);overflow-wrap:anywhere}
         #history time {font-variant-numeric:tabular-nums}
         #history .accepted {color:var(--tile-accent)}
         @media(max-width:38rem) {
@@ -110,6 +111,7 @@
     </details>
     <details id="recent" open>
         <summary>Letzte Weckwortprüfungen</summary>
+        <div id="localStats"></div>
         <p id="empty">Verlauf wird geladen …</p>
         <ul id="history"></ul>
     </details>
@@ -614,6 +616,19 @@ function report(key,state) {
     if (state?.wake_history_available!==false && Array.isArray(state?.wake_history)) {
         logs.set(key,state.wake_history);
     }
+    byId('localStats').replaceChildren(...devices.flatMap(d=>{
+        const current=fleet.get(d.key), v=current?.local_check;
+        if(!v || (!v.verify_local && !v.verify_count)) return [];
+        const line=document.createElement('div'), name=document.createElement('strong');
+        name.textContent=current.name||d.name;
+        const counts=[v.verify_local?'KI ein':'KI aus',v.noise_guard_mode===4?'OpenAI ein':'OpenAI aus',
+            (v.verify_blocked||0)+' von '+(v.verify_count||0)+' lokal abgewiesen seit Neustart'];
+        if(v.verify_count) counts.push('zuletzt '+v.verify_last_ms+' ms');
+        if(v.verify_skipped) counts.push(v.verify_skipped+' ungeprüft');
+        if(v.verify_log_missed) counts.push(v.verify_log_missed+' Aufnahmen nicht vorgemerkt');
+        line.append(name,' · '+counts.join(' · '));
+        return [line];
+    }));
     const rows=devices.flatMap(d=>(logs.get(d.key)||[]).map(item=>({...item,speaker:fleet.get(d.key)?.name||d.name})));
     rows.sort((a,b)=>(b.epoch||0)-(a.epoch||0));
     const signature=JSON.stringify(rows);
@@ -623,7 +638,7 @@ function report(key,state) {
     byId('empty').hidden=!byId('empty').textContent;
     if(signature!==historySignature) {
         historySignature=signature;
-        const verdicts={accepted:'Bestätigt',rejected:'Abgewiesen',timeout:'Zeitlimit',error:'Verbindungsfehler'};
+        const verdicts={local_rejected:'Lokal abgewiesen',local_pass:'Lokal durchgelassen',candidate:'Lokaler Treffer',accepted:'Bestätigt',rejected:'Abgewiesen',timeout:'Zeitlimit',error:'Verbindungsfehler'};
         byId('history').replaceChildren(...rows.map(item=>{
             const li=document.createElement('li'), when=document.createElement('time');
             const date=new Date(item.epoch*1000);
@@ -632,7 +647,13 @@ function report(key,state) {
             const name=document.createElement('strong'), words=document.createElement('span'), verdict=document.createElement('span');
             name.textContent=item.speaker;
             words.className='words';
-            words.textContent=item.text||'—';
+            const local=['local_rejected','local_pass','candidate'].includes(item.state);
+            const info=[];
+            if(item.test) info.push('Lokaler Test');
+            if(Number.isFinite(item.local_ms)) info.push((local?'KI ':'KI weiter · ')+item.local_ms+' ms');
+            if(!local) info.push('OpenAI');
+            if(item.text) info.push(item.text);
+            words.textContent=info.join(' · ')||'—';
             verdict.textContent=verdicts[item.state]||'—';
             if(item.state==='accepted') verdict.className='accepted';
             li.append(when,name,words,verdict);

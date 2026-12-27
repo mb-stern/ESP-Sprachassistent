@@ -553,6 +553,7 @@ class ESPSprachassistent extends IPSModule
         $add('coordinate', 'Mit anderen ESP-Lautsprechern abstimmen', $status['wake']['coordinate'] ?? null);
         $add('sensitivity', 'Empfindlichkeit des Aktivierungsworts', $status['wake']['sensitivity'] ?? null, $number(100, '%'));
         $add('wake_tone', 'Quittierton', $status['wake']['wake_tone'] ?? null);
+        $add('verify_local', 'Zweite lokale KI-Prüfung (Test)', $status['wake']['verify_local'] ?? null);
         $add('noise_guard_mode', 'Sprachprüfung', $status['wake']['noise_guard_mode'] ?? null, $choices([0 => 'Aus', 4 => 'OpenAI']));
 
         $targets = ['esp' => 'Dieser ESP-Lautsprecher'];
@@ -674,9 +675,14 @@ class ESPSprachassistent extends IPSModule
                 foreach ($basic as $name=>$_) if (isset($settings[$name])) $fields[] = $settings[$name];
                 $individual = $mute = $sharedFields = [];
                 foreach (array_diff_key($settings, $basic) as $k=>$setting) {
+                    if ($k === 'verify_local') continue;
                     if (str_starts_with($k, 'mute_')) $mute[] = $setting;
                     elseif (in_array($k, self::DEFAULT_SHARED, true)) $sharedFields[] = $setting;
                     else $individual[] = $setting;
+                }
+                if (isset($settings['verify_local'])) {
+                    $fields[] = $settings['verify_local'];
+                    $fields[] = ['type'=>'Label','caption'=>'Filtert vor der Sprachprüfung. Bei Sprachprüfung «Aus» startet ein Treffer direkt das Gespräch.'];
                 }
                 if ($sharedFields) $fields[] = ['type'=>'ExpansionPanel','caption'=>'Gemeinsame Werte anpassen','expanded'=>false,'items'=>$sharedFields];
                 if ($mute) $fields[] = ['type'=>'ExpansionPanel','caption'=>'Im Gespräch stumm','items'=>$mute];
@@ -1020,7 +1026,7 @@ class ESPSprachassistent extends IPSModule
                 'visible' => isset($upload['wake_training']), 'value' => (bool) ($upload['wake_training'] ?? false),
                 'enabled' => !empty($upload['active']) || !empty($upload['wake_training']),
                 'onChange' => 'ESPVOICE_ChangeDiagnostics($id, "wake_training", "", $DiagnosticsTraining);'],
-            ['type' => 'Label', 'visible' => isset($upload['wake_training']), 'caption' => 'Bei bestätigten und abgewiesenen Prüfungen lädt der ESP den kurzen Audioausschnitt und die von OpenAI verstandenen Worte nach Nextcloud hoch. Der Ausschnitt kann auch Hintergrundgespräche enthalten (bis zu 2,28 Sekunden).'],
+            ['type' => 'Label', 'visible' => isset($upload['wake_training']), 'caption' => 'Der ESP lädt kurze Weckwortausschnitte nach Nextcloud hoch, auch lokale Kandidaten bei aktiver zweiter KI oder ausgeschalteter Sprachprüfung. Nur bei OpenAI-Prüfungen kommt der erkannte Wortlaut mit. Der Ausschnitt kann auch Hintergrundgespräche enthalten (bis zu 2,28 Sekunden).'],
             ['type' => 'Label', 'name' => 'DiagnosticsUploadStatus', 'caption' => ''],
         ]];
     }
@@ -1550,6 +1556,9 @@ class ESPSprachassistent extends IPSModule
             $current = array_intersect_key($status['wake'], array_flip(['enabled', 'sensitivity', 'phrase']));
             $this->Api('/api/wake', $wake + $current, 5);
         }
+        if (isset($changes['verify_local'])) {
+            $this->Api('/api/wake', ['verify_local'=>$changes['verify_local']], 5);
+        }
         if (isset($changes['wake_tone'])) {
             $this->Api('/api/wake', ['wake_tone' => $changes['wake_tone']], 5);
         }
@@ -1679,15 +1688,26 @@ class ESPSprachassistent extends IPSModule
             throw new RuntimeException('Unbekannte Geräteaktion.');
         }
         $this->UpdateDeviceSummary($status);
-        $history = $status['wake']['cloud_history'] ?? null;
+        $wake = $status['wake'] ?? [];
+        $history = $wake['cloud_history'] ?? null;
         if (!is_array($history)) {
             try {
-                $history = $this->Api('/api/wake', null, 3)['cloud_history'] ?? null;
+                $wake = $this->Api('/api/wake', null, 3) + $wake;
+                $history = $wake['cloud_history'] ?? null;
             } catch (RuntimeException) {
                 $history = null;
             }
         }
+        $available = is_array($history);
+        $history = $available ? $history : [];
+        foreach ($wake['hits'] ?? [] as $hit) {
+            if (in_array($hit['state'] ?? '', ['local_rejected','local_pass','candidate'], true)) $history[]=$hit;
+        }
+        usort($history, static fn($a,$b)=>($b['epoch']??0)<=>($a['epoch']??0) ?: ($b['at_ms']??0)<=>($a['at_ms']??0));
         return [
+            'local_check'=>isset($wake['verify_local']) ? array_intersect_key($wake, array_flip([
+                'verify_local','verify_count','verify_blocked','verify_skipped','verify_log_missed','verify_last_ms','noise_guard_mode'
+            ])) : null,
             'name' => $this->DeviceTileName($status),
             'summary' => $this->DeviceSummary($status),
             'firmware' => $this->DGetBuffer('LastFirmwareVersion'),
@@ -1700,9 +1720,9 @@ class ESPSprachassistent extends IPSModule
             'admin' => $admin,
             'message' => $message,
             'update' => isset($status['update']) ? $this->DeviceTileFirmware($status) : null,
-            'wake_history_available' => is_array($history),
+            'wake_history_available' => $available,
             'wake_history' => array_values(array_map(static fn (array $item): array =>
-                array_intersect_key($item, array_flip(['id', 'epoch', 'state', 'text'])),
+                array_intersect_key($item, array_flip(['id', 'epoch', 'state', 'text', 'local_ms', 'test'])),
                 array_filter(array_slice(is_array($history) ? $history : [], 0, 16), 'is_array'))),
         ];
     }

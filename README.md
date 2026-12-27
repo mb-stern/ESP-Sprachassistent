@@ -124,3 +124,11 @@ Vor dem Wechsel ein Symcon-Backup erstellen und die Instanz-IDs notieren. Zuerst
 Die **ESP-Konfiguration** ist beim Öffnen eingeklappt. Aufklappen zeigt die einzelnen Geräte. Die Weckwortprüfungen bleiben auch bei eingeklappter Konfiguration sichtbar und werden weiter aktualisiert. **Letzte Weckwortprüfungen** zeigt den Verlauf aller Geräte nach Uhrzeit mit ESP-Name, Wortlaut und Ergebnis. Pro Gerät werden bis zu 16 Einträge angezeigt.
 
 Unter **Firmware-Update für alle ESPs** als Administrator die reguläre Firmware oder Testversion wählen und **Alle prüfen** drücken. Die Übersicht zeigt für jeden ESP die installierte Version und das Ergebnis. Vor dem Installieren werden die beteiligten Geräte mit ihrer jeweiligen Zielversion aufgelistet. Nicht erreichbare oder beschäftigte ESPs und Geräte ohne passendes Angebot werden übersprungen. Die Kachel bis zum Versand aller Aufträge offen lassen. Die Bestätigung des Neustarts erfolgt für jedes Gerät einzeln.
+
+### Zweite lokale KI-Prüfung testen
+
+Ab Firmware 0.50.105 lässt sich unter **Geräteeinstellungen** pro ESP die zweite lokale KI-Prüfung aktivieren. Sie ist anfangs aus. Unter **Letzte Weckwortprüfungen** zeigt die Kachel die lokale Entscheidung, die Rechenzeit und gegebenenfalls das separate OpenAI-Ergebnis. Ein lokaler Treffer ist noch kein bestätigter Weckruf. Die Zähler gelten seit dem Neustart.
+
+Für einen Vergleich bei laufendem Radio die Sprachprüfung und die Empfindlichkeit gleich lassen und nur die zweite KI umschalten. **Sprachprüfung → Aus** überspringt die OpenAI-Gegenprüfung. Dann entfällt auch die automatische Anhebung der lokalen Empfindlichkeit um zehn Punkte. Durchgelassene Treffer starten weiterhin ein Online-Gespräch.
+
+Mit aktiviertem Diagnose-Upload und Weckworttraining werden bei aktiver zweiter KI oder ausgeschalteter Sprachprüfung auch lokale Kandidaten als WAV und JSON gespeichert. Die Aufnahmen können Hintergrundgespräche enthalten. Lokal abgewiesene Kandidaten haben keinen OpenAI-Wortlaut. Die Aufnahmen sind unbestätigt und müssen vor dem Training geprüft werden.
