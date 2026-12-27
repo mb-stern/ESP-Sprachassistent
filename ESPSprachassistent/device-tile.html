@@ -58,16 +58,24 @@
         [hidden] { display: none !important; }
         .words { flex: 1; min-width: 7rem; overflow-wrap: anywhere; }
         #notice { border-inline-start: .2rem solid var(--tile-accent); padding-inline-start: .5rem; }
+        #devices {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.5rem;margin-bottom:1rem}
+        #devices button {text-align:left;padding:.6rem;white-space:normal;overflow-wrap:anywhere;background:transparent;color:inherit;border:1px solid var(--tile-border)}
+        #devices button[aria-pressed=true] {border-color:var(--tile-accent);background:color-mix(in srgb,var(--tile-accent) 12%,transparent)}
+        #devices small {display:block;margin-top:.25rem}
+        #batch-result {white-space:pre-line}
     </style>
 </head>
 <body>
 <main>
+    <nav id="devices" aria-label="ESP auswählen"></nav>
+    <p id="batch-result" role="status" hidden></p>
     <header>
         <h1 id="device-name">[[ESP_DEVICE_NAME]]</h1>
         <p id="summary" role="status">ESP-Status wird geladen …</p>
         <p id="activity"></p>
         <p id="notice" role="status" hidden></p>
     </header>
+    <div id="device-panel" hidden>
     <details>
         <summary>Gerätekonfiguration</summary>
         <form id="settings-copy" hidden>
@@ -80,6 +88,8 @@
         <p id="settings-empty">Warte auf den Abgleich mit dem ESP.</p>
         <form id="settings-form" hidden>
             <div id="settings"></div>
+            <label id="shared-label" hidden><input id="shared" type="checkbox"> Geänderte Einstellungen für alle ESPs übernehmen</label>
+            <small id="shared-info" hidden>Name, Raum, Audioausgabe, Stummschaltung und Mikrofonverstärkung bleiben individuell.</small>
             <div class="actions">
                 <button id="settings-save" type="submit" disabled>Übernehmen</button>
                 <button id="settings-cancel" type="button" disabled>Abbrechen</button>
@@ -157,6 +167,7 @@
         <p id="empty">Keine Prüfungen vorhanden.</p>
         <ul id="history"></ul>
     </section>
+    </div>
 </main>
 <script>
 'use strict';
@@ -178,44 +189,106 @@ let requestedFirmware = null;
 let managing = false;
 let nextRefresh = 0;
 
+let devices = [[ESP_FLEET]];
+let selected = devices[0].key;
+const watches = new Map();
+function renderDevices(rows) {
+    devices = rows;
+    const nav = el('devices');
+    const signature = JSON.stringify([selected,rows]);
+    if (nav.dataset.signature === signature) return;
+    nav.dataset.signature = signature;
+    nav.replaceChildren(...rows.map(row => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(selected === row.key));
+        const name = document.createElement('strong');
+        name.textContent = row.name;
+        b.append(name);
+        for (const line of [row.summary, [row.activity,row.output].filter(Boolean).join(' · ')]) {
+            if (!line) continue;
+            const info = document.createElement('small');
+            info.textContent = line;
+            b.append(info);
+        }
+        b.onclick = () => switchDevice(row);
+        return b;
+    }));
+}
+function switchDevice(row) {
+    if (row.key === selected || managing || savingSettings) return;
+    if ((settingsDraft.size ||
+        ['new-openai','new-mcp-token','new-mcp-address','test-address','diagnostics-address'].some(id => el(id)?.value)) &&
+        !window.confirm('Ungespeicherte Eingaben verwerfen?')) return;
+    if (requestedFirmware) watches.set(selected, requestedFirmware);
+    else watches.delete(selected);
+    selected = row.key;
+    requestedFirmware = watches.get(selected) || null;
+    deviceState = null;
+    lastFirmware = settingsSignature = historySignature = sourcesSignature = '';
+    settingsDraft.clear();
+    settingsControls.clear();
+    document.querySelectorAll('form').forEach(f => f.reset());
+    document.querySelectorAll('.feedback,#notice,#batch-result').forEach(f => {f.textContent = '';f.hidden = true;});
+    el('settings-source').replaceChildren();
+    el('history').replaceChildren();
+    el('device-panel').hidden = true;
+    el('device-name').textContent = row.name;
+    el('summary').textContent = 'ESP-Status wird geladen …';
+    el('activity').textContent = '';
+    renderDevices(devices);
+    nextRefresh = 0;
+    void run('state', {}, el('notice'), true);
+}
+renderDevices(devices);
+
 function handleMessage(message) {
     if (typeof message === 'string') {
         try { message = JSON.parse(message); } catch { return; }
     }
     const entry = message && pending.get(message.request_id);
     if (!entry) return;
+    if (message.devices) renderDevices(message.devices);
     pending.delete(message.request_id);
     clearTimeout(entry.timeout);
     if (message.error) entry.reject(new Error(message.error));
     else entry.resolve(message.result);
 }
 
-function run(action, data = {}, feedback = el('notice')) {
-    if (busy && action === 'state') return Promise.resolve();
+function run(action, data = {}, feedback = el('notice'), force = false) {
+    if (!force && busy && action === 'state') return Promise.resolve();
     busy = true;
-    const next = requestQueue.then(() => request(action, data, feedback));
+    const key = selected;
+    const next = requestQueue.then(() => request(action, data, feedback, key));
     requestQueue = next;
     return next.finally(() => { if (requestQueue === next) busy = false; });
 }
 
-async function request(action, data, feedback) {
+async function send(action, data, key) {
     const id = session + '-' + ++sequence;
-    try {
-        const state = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
             const timeout = setTimeout(() => {
                 pending.delete(id);
                 reject(new Error('Symcon hat den ESP nicht rechtzeitig erreicht.'));
             }, action === 'state' ? 12000 : ['copy_settings', 'save'].includes(action) ? 75000 : 26000);
             pending.set(id, {resolve, reject, timeout});
             try {
-                requestAction('Device', JSON.stringify({action, request_id: id, ...data}));
+                requestAction('Device', JSON.stringify({action, request_id: id, ...data, key}));
             } catch (error) {
                 clearTimeout(timeout);
                 pending.delete(id);
                 reject(error);
             }
         });
+}
+
+async function request(action, data, feedback, key) {
+    try {
+        const state = await send(action, data, key);
+        if (key !== selected) return null;
         deviceState = state;
+        el('device-panel').hidden = false;
+        el('shared-label').hidden = el('shared-info').hidden = !state.admin || devices.length < 2;
         if (state.firmware) lastFirmware = state.firmware;
         if (state.name) document.title = el('device-name').textContent = state.name;
         el('summary').textContent = state.summary;
@@ -234,6 +307,7 @@ async function request(action, data, feedback) {
         renderHistory(state.wake_history, state.wake_history_available !== false);
         return state;
     } catch (error) {
+        if (key !== selected) return null;
         if (action === 'state') {
             el('summary').textContent = (lastFirmware ? 'Firmware ' + lastFirmware + ' · ' : '') + 'Kein aktueller Abgleich mit dem ESP';
             el('activity').textContent = '';
@@ -433,6 +507,7 @@ el('settings-copy').addEventListener('submit', event => {
 });
 el('settings-cancel').addEventListener('click', () => {
     settingsDraft.clear();
+    el('shared').checked = false;
     el('settings-feedback').hidden = true;
     if (deviceState) renderSettings(deviceState.settings);
 });
@@ -441,6 +516,12 @@ el('settings-form').addEventListener('submit', async event => {
     if (savingSettings || managing || !deviceState) return;
     const changes = Object.fromEntries([...settingsDraft].filter(([key]) => Object.hasOwn(deviceState.settings, key)));
     if (Object.keys(changes).length === 0 || !event.currentTarget.reportValidity()) return;
+    const shared = el('shared').checked && deviceState.admin;
+    const common = Object.fromEntries(Object.entries(changes).filter(([key]) =>
+        ['location','timezone','voice','web_search','auto_memory','idle_seconds','enabled','coordinate','wake_tone','sensitivity','speech_volume','sonos_speech_volume','volume'].includes(key)));
+    const targets = shared && Object.keys(common).length ? devices.filter(d => d.key !== selected) : [];
+    if (targets.length && !window.confirm('Auch auf ' + targets.map(d => d.name).join(', ') + ' übernehmen?')) return;
+    el('batch-result').hidden = true;
     savingSettings = true;
     updateSettingsButtons();
     try {
@@ -448,6 +529,16 @@ el('settings-form').addEventListener('submit', async event => {
         if (state) {
             settingsDraft.clear();
             renderSettings(state.settings);
+            el('shared').checked = false;
+            const report = [];
+            for (const target of targets) {
+                try {
+                    await send('save', {changes:common}, target.key);
+                    report.push(target.name + ' · Gespeichert');
+                } catch (e) { report.push(target.name + ' · ' + e.message); }
+                el('batch-result').textContent = report.join('\n');
+                el('batch-result').hidden = false;
+            }
         }
     } finally {
         savingSettings = false;
@@ -524,7 +615,7 @@ function renderHistory(history, available) {
 }
 
 function refresh(force = false) {
-    if (document.hidden || busy || (!force && Date.now() < nextRefresh)) return;
+    if (document.hidden || busy || savingSettings || (!force && Date.now() < nextRefresh)) return;
     nextRefresh = Date.now() + (requestedFirmware ? 2000 : 6000);
     void run('state');
 }

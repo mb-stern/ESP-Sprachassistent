@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../libs/ESPVoiceSearch.php';
+
 class ESPSprachassistent extends IPSModule
 {
     private const CONTROLS = ['pause', 'resume', 'stop', 'previous', 'next'];
@@ -17,6 +19,8 @@ class ESPSprachassistent extends IPSModule
     public function Create()
     {
         parent::Create();
+        $this->RegisterAttributeString('Devices', '{}');
+        $this->RegisterAttributeInteger('FleetOwner', 0);
         $this->RegisterPropertyString('Address', '');
         $this->RegisterPropertyString('DeviceID', '');
         $this->RegisterPropertyString('WebPassword', '');
@@ -39,12 +43,17 @@ class ESPSprachassistent extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
-        $this->SetBuffer('SpeechPreview', '');
+        if ($this->Retired()) {
+            $this->SetVisualizationType(0);
+            $this->SetTimerInterval('MusicTile', 0);
+            return;
+        }
+        foreach ($this->ActiveKeys() as $key) $this->At($key, fn() => $this->DSetBuffer('RestoreLinkOnTick', '1'));
+        $this->DSetBuffer('SpeechPreview', '');
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
         if (IPS_GetKernelRunlevel() === KR_READY) {
             // Symcon can call ApplyChanges while the instance interfaces are still being created.
-            $this->SetBuffer('RestoreLinkOnTick', '1');
-            $this->SetTimerInterval('MusicTile', 5000);
+            $this->DSetTimerInterval('MusicTile', 5000);
         }
     }
 
@@ -57,10 +66,10 @@ class ESPSprachassistent extends IPSModule
 
     public function Destroy()
     {
-        if (!IPS_InstanceExists($this->InstanceID) && IPS_GetKernelRunlevel() === KR_READY &&
-            $this->ReadAttributeString('LinkToken') !== '') {
+        if (!$this->Retired() && !IPS_InstanceExists($this->InstanceID) && IPS_GetKernelRunlevel() === KR_READY &&
+            $this->DReadAttributeString('LinkToken') !== '') {
             try {
-                $this->UpdateLinkHook(false);
+                foreach ($this->ActiveKeys() as $id) $this->At($id, fn() => $this->UpdateLinkHook(false));
             } catch (RuntimeException $error) {
                 $this->SendDebug('Webhook', $error->getMessage(), 0);
             }
@@ -77,15 +86,10 @@ class ESPSprachassistent extends IPSModule
 
     private function SelectedCentre(): int
     {
-        $selected = $this->ReadPropertyInteger('MusicCentreID');
+        $selected = $this->DReadPropertyInteger('MusicCentreID');
         if ($selected === 0) return 0;
         $active = $this->ActiveCentre();
         return $selected === -1 || $selected === $active ? $active : 0;
-    }
-
-    public function UsesMusicCentre(int $centre): bool
-    {
-        return $centre > 0 && $this->SelectedCentre() === $centre;
     }
 
     private function CentreOptions(): array
@@ -95,54 +99,54 @@ class ESPSprachassistent extends IPSModule
         $options = [['caption' => 'Keine', 'value' => 0],
             ['caption' => 'Automatisch · ' . $name, 'value' => -1]];
         if ($id) $options[] = ['caption' => $name, 'value' => $id];
-        $saved = $this->ReadPropertyInteger('MusicCentreID');
+        $saved = $this->DReadPropertyInteger('MusicCentreID');
         if ($saved > 0 && $saved !== $id) {
             $options[] = ['caption' => 'Nicht verfügbar (#' . $saved . ')', 'value' => $saved];
         }
         return $options;
     }
 
-    public function RefreshMusicTile(): void
+    private function RefreshOne(): void
     {
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             return;
         }
-        if ($this->GetBuffer('RestoreLinkOnTick') === '1') {
-            $this->SetBuffer('RestoreLinkOnTick', '');
+        if ($this->DGetBuffer('RestoreLinkOnTick') === '1') {
+            $this->DSetBuffer('RestoreLinkOnTick', '');
             $this->RestoreLinkHook();
         }
-        if (!$this->HasConfirmedPairing() && trim($this->ReadPropertyString('Address')) !== '' &&
-            $this->GetBuffer('PairingDeadline') === '' && $this->GetBuffer('FirmwareWatch') === '' &&
-            $this->GetBuffer('PairingAttempt') !== $this->PairingKey()) {
+        if (!$this->HasConfirmedPairing() && trim($this->DReadPropertyString('Address')) !== '' &&
+            $this->DGetBuffer('PairingDeadline') === '' && $this->DGetBuffer('FirmwareWatch') === '' &&
+            $this->DGetBuffer('PairingAttempt') !== $this->PairingKey()) {
             $this->PairDevice();
         }
-        $type = $this->HasConfirmedPairing()
+        $type = ($this->HasConfirmedPairing() || count($this->ActiveKeys()) > 1)
             ? (defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1)
             : 0;
-        if ($this->GetBuffer('MusicTileType') !== (string) $type) {
+        if (!$this->slot && $this->DGetBuffer('MusicTileType') !== (string) $type) {
             $this->SetVisualizationType($type);
-            $this->SetBuffer('MusicTileType', (string) $type);
+            $this->DSetBuffer('MusicTileType', (string) $type);
         }
-        if ($this->GetBuffer('PairingRefresh') === '1') {
-            $this->SetBuffer('PairingRefresh', '');
-            $this->SetTimerInterval('MusicTile', 5000);
-            $this->SetBuffer('DeviceSummaryNext', '');
+        if ($this->DGetBuffer('PairingRefresh') === '1') {
+            $this->DSetBuffer('PairingRefresh', '');
+            $this->DSetTimerInterval('MusicTile', 5000);
+            $this->DSetBuffer('DeviceSummaryNext', '');
             $this->ReloadForm();
             if ($type !== 0) {
                 $this->UpdateVisualizationValue(json_encode(['event' => 'music_configuration_changed'], JSON_THROW_ON_ERROR));
             }
         }
-        $checkingAccess = (int) $this->GetBuffer('AccessCheckDeadline') > time();
-        if ($this->HasConfirmedPairing() && ($checkingAccess || (int) $this->GetBuffer('DeviceSummaryNext') <= time()) &&
-            $this->GetBuffer('PairingDeadline') === '' && $this->GetBuffer('FirmwareWatch') === '') {
-            $this->SetBuffer('DeviceSummaryNext', (string) (time() + 15));
+        $checkingAccess = (int) $this->DGetBuffer('AccessCheckDeadline') > time();
+        if ($this->HasConfirmedPairing() && ($checkingAccess || (int) $this->DGetBuffer('DeviceSummaryNext') <= time()) &&
+            $this->DGetBuffer('PairingDeadline') === '' && $this->DGetBuffer('FirmwareWatch') === '') {
+            $this->DSetBuffer('DeviceSummaryNext', (string) (time() + 15));
             try {
                 $status = $this->DeviceStatus();
                 $status = $this->CompleteFirstSetup($status);
                 $this->UpdateDeviceSummary($status);
                 $this->UpdateAccessStatus($this->LinkConfirmed($status) ? $status : []);
                 if (!($status['openai_diagnostics']['running'] ?? false) && !($status['mcp_diagnostics']['running'] ?? false)) {
-                    $this->SetBuffer('AccessCheckDeadline', '');
+                    $this->DSetBuffer('AccessCheckDeadline', '');
                 }
             } catch (RuntimeException) {
                 $this->UpdateDeviceSummary([]);
@@ -153,23 +157,25 @@ class ESPSprachassistent extends IPSModule
 
     public function GetVisualizationTile(): string
     {
-        if (!$this->HasConfirmedPairing()) {
+        if ($this->Retired() || (!$this->HasConfirmedPairing() && count($this->ActiveKeys()) === 1)) {
             return '';
         }
         $name = htmlspecialchars($this->DeviceTileName(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        return str_replace('[[ESP_DEVICE_NAME]]', $name, file_get_contents(__DIR__ . '/device-tile.html'));
+        return str_replace(['[[ESP_DEVICE_NAME]]','[[ESP_FLEET]]'], [$name,
+            json_encode($this->FleetDevicesArray(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_THROW_ON_ERROR)], file_get_contents(__DIR__ . '/device-tile.html'));
     }
 
     private function DeviceTileName(array $status = []): string
     {
         return trim((string) ($status['symcon']['device_name'] ?? '')) ?:
-            (trim(IPS_GetName($this->InstanceID)) ?: 'ESP-Lautsprecher');
+            ($this->DGetBuffer('ReportedName') ?: ($this->slot ? $this->Members()[$this->slot]['name'] :
+                (trim(IPS_GetName($this->InstanceID)) ?: 'ESP-Lautsprecher')));
     }
 
-    public function ReceiveCentreTargets(int $centre, string $revision, string $json): void
+    private function SyncOne(int $centre, string $revision, string $json): void
     {
-        if (!$this->UsesMusicCentre($centre)) return;
-        if (!$this->HasConfirmedPairing() || $this->GetBuffer('FirmwareWatch') !== '' ||
+        if ($centre <= 0 || $centre !== $this->SelectedCentre()) return;
+        if (!$this->HasConfirmedPairing() || $this->DGetBuffer('FirmwareWatch') !== '' ||
             strlen($json) > 16000 || hash('sha256', $json) !== $revision) return;
         try {
             $status = $this->PairedStatus();
@@ -185,7 +191,7 @@ class ESPSprachassistent extends IPSModule
 
     public function FindSpeechPlayers(): string
     {
-        $this->SetBuffer('SpeechPreview', '');
+        $this->DSetBuffer('SpeechPreview', '');
         if ($this->SelectedCentre()) return 'Die Musikzentrale verwaltet die Sprachziele.';
         try {
             $this->PairedStatus();
@@ -194,7 +200,7 @@ class ESPSprachassistent extends IPSModule
             $net = new \EspSpeech\SpeechNetwork();
             $plan = (new \EspSpeech\SpeechPlayers($net))->scan();
             if (!$plan['targets']) return 'Keine Sprachlautsprecher gefunden. Bestehende Ziele bleiben erhalten.';
-            $this->SetBuffer('SpeechPreview', json_encode($plan, JSON_THROW_ON_ERROR));
+            $this->DSetBuffer('SpeechPreview', json_encode($plan, JSON_THROW_ON_ERROR));
             $this->ReloadForm();
             return count($plan['targets']) . ' Sprachziele gefunden.';
         } catch (Throwable $error) {
@@ -205,16 +211,16 @@ class ESPSprachassistent extends IPSModule
     public function ApplySpeechPlayers(): string
     {
         if ($this->SelectedCentre()) return 'Die Musikzentrale verwaltet die Sprachziele.';
-        $json = $this->GetBuffer('SpeechPreview');
+        $json = $this->DGetBuffer('SpeechPreview');
         $plan = json_decode($json, true);
         if (empty($plan['targets'])) return 'Bitte zuerst Sprachlautsprecher suchen.';
         try {
             $status = $this->PairedStatus();
-            if (!isset($status['voice_targets']) || !empty($status['active']) || $this->GetBuffer('FirmwareWatch') !== '') {
+            if (!isset($status['voice_targets']) || !empty($status['active']) || $this->DGetBuffer('FirmwareWatch') !== '') {
                 return 'Der ESP kann zurzeit keine Sprachziele übernehmen.';
             }
             $this->Api('/api/voice-targets', ['action' => 'sync', 'revision' => hash('sha256', $json)] + $plan, 5);
-            $this->SetBuffer('SpeechPreview', '');
+            $this->DSetBuffer('SpeechPreview', '');
             $this->ReloadForm();
             return 'Sprachziele übernommen. Sprachausgabe in den Geräteeinstellungen auswählen.';
         } catch (RuntimeException $error) {
@@ -224,7 +230,7 @@ class ESPSprachassistent extends IPSModule
 
     private function LinkPath(): string
     {
-        return '/hook/esp-voice-' . $this->InstanceID;
+        return '/hook/esp-voice-' . $this->Key();
     }
 
     private function LinkUrl(): string
@@ -250,10 +256,10 @@ class ESPSprachassistent extends IPSModule
             fclose($socket);
             if (filter_var($local, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) return $local;
         }
-        return trim($this->ReadPropertyString('SymconAddress'));
+        return trim($this->DReadPropertyString('SymconAddress'));
     }
 
-    private function UpdateLinkHook(bool $add): void
+    private function UpdateLinkHook(bool $add, bool $transfer = false): void
     {
         $controller = IPS_GetInstanceListByModuleID(self::WEBHOOK_CONTROL)[0] ?? 0;
         if (!$controller || !IPS_SemaphoreEnter('ESPVoiceWebhookConfig', 3000)) {
@@ -270,6 +276,10 @@ class ESPSprachassistent extends IPSModule
                     continue;
                 }
                 if ((int) ($hook['TargetID'] ?? 0) !== $this->InstanceID) {
+                    if ($transfer && $this->slot && (int) $hook['TargetID'] === $this->slot) {
+                        unset($hooks[$index]);
+                        continue;
+                    }
                     throw new RuntimeException('Dieser Webhook-Pfad ist bereits vergeben.');
                 }
                 if ($add) {
@@ -289,7 +299,7 @@ class ESPSprachassistent extends IPSModule
 
     private function RestoreLinkHook(): void
     {
-        if ($this->ReadAttributeString('LinkToken') !== '') {
+        if ($this->DReadAttributeString('LinkToken') !== '') {
             try {
                 $this->UpdateLinkHook(true);
             } catch (RuntimeException $error) {
@@ -305,8 +315,8 @@ class ESPSprachassistent extends IPSModule
         if (!is_string($device) || !preg_match('~\A[0-9a-f]{12}\z~', $device)) {
             throw new RuntimeException('Die installierte Firmware unterstützt die Kopplung in Symcon noch nicht. Bitte aktualisieren.');
         }
-        $expected = strtolower(trim($this->ReadPropertyString('DeviceID')));
-        $linked = $this->ReadAttributeString('LinkDevice');
+        $expected = strtolower(trim($this->DReadPropertyString('DeviceID')));
+        $linked = $this->DReadAttributeString('LinkDevice');
         if (($expected !== '' && $expected !== $device) || ($linked !== '' && $linked !== $device)) {
             throw new RuntimeException('Die gespeicherte Adresse gehört zu einem anderen ESP-Lautsprecher.');
         }
@@ -316,18 +326,18 @@ class ESPSprachassistent extends IPSModule
     private function PairingKey(): string
     {
         return hash('sha256', serialize([
-            trim($this->ReadPropertyString('Address')),
-            $this->ReadPropertyString('DeviceID'),
-            $this->ReadPropertyString('WebPassword'),
+            trim($this->DReadPropertyString('Address')),
+            $this->DReadPropertyString('DeviceID'),
+            $this->DReadPropertyString('WebPassword'),
         ]));
     }
 
     public function PairDevice(): string
     {
-        if ((int) $this->GetBuffer('PairingDeadline') > time()) {
-            return $this->GetBuffer('PairingCaption');
+        if ((int) $this->DGetBuffer('PairingDeadline') > time()) {
+            return $this->DGetBuffer('PairingCaption');
         }
-        $this->SetBuffer('PairingAttempt', $this->PairingKey());
+        $this->DSetBuffer('PairingAttempt', $this->PairingKey());
         $this->ShowPairingStatus('Kopplung läuft …');
         try {
             $status = $this->DeviceStatus();
@@ -339,15 +349,15 @@ class ESPSprachassistent extends IPSModule
             $device = $status['symcon_link']['device_id'];
             $url = $this->LinkUrl();
             $this->UpdateLinkHook(true);
-            $token = $this->ReadAttributeString('LinkToken') ?: bin2hex(random_bytes(32));
-            $this->WriteAttributeString('LinkToken', $token);
-            $this->WriteAttributeString('LinkDevice', $device);
-            $this->WriteAttributeInteger('LinkSeen', 0);
+            $token = $this->DReadAttributeString('LinkToken') ?: bin2hex(random_bytes(32));
+            $this->DWriteAttributeString('LinkToken', $token);
+            $this->DWriteAttributeString('LinkDevice', $device);
+            $this->DWriteAttributeInteger('LinkSeen', 0);
             $result = $this->Api('/api/symcon-link', ['url' => $url, 'token' => $token, 'device_id' => $device], 5);
             if (!$this->HasConfirmedPairing()) {
                 $waiting = ($result['awaiting_confirmation'] ?? false) === true;
-                $this->SetBuffer('PairingDeadline', (string) (time() + ($waiting ? 75 : 16)));
-                $this->SetTimerInterval('PairingStatus', 1000);
+                $this->DSetBuffer('PairingDeadline', (string) (time() + ($waiting ? 75 : 16)));
+                $this->DSetTimerInterval('PairingStatus', 1000);
                 return $this->ShowPairingStatus($waiting ? 'Der ESP wartet auf die Bestätigung mit der BOOT-Taste.'
                     : 'Kopplung läuft. Warte auf den ESP.');
             }
@@ -357,10 +367,9 @@ class ESPSprachassistent extends IPSModule
         }
     }
 
-    // Symcon's generated HookInstance calls this through a parameterless override.
-    protected function ProcessHookData()
+    private function ProcessDeviceHook()
     {
-        $token = $this->ReadAttributeString('LinkToken');
+        $token = $this->DReadAttributeString('LinkToken');
         $paths = array_map(static fn ($path) => parse_url((string) $path, PHP_URL_PATH),
             [$_SERVER['SCRIPT_NAME'] ?? '', $_SERVER['REQUEST_URI'] ?? '', $_SERVER['HOOK'] ?? '']);
         if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !in_array($this->LinkPath(), $paths, true) ||
@@ -377,7 +386,7 @@ class ESPSprachassistent extends IPSModule
             echo '{"ok":true}';
         } elseif (($request = json_decode($body, true, 12)) && is_array($request) &&
             ($request['event'] ?? '') === 'music' &&
-            ($request['device_id'] ?? '') === $this->ReadAttributeString('LinkDevice')) {
+            ($request['device_id'] ?? '') === $this->DReadAttributeString('LinkDevice')) {
             header('Content-Type: application/json');
             $centre = $this->SelectedCentre();
             echo $centre > 0
@@ -392,7 +401,7 @@ class ESPSprachassistent extends IPSModule
     protected function AcceptLinkMessage(string $body): bool
     {
         $message = json_decode($body, true, 4);
-        $device = $this->ReadAttributeString('LinkDevice');
+        $device = $this->DReadAttributeString('LinkDevice');
         if (!is_array($message) || count($message) !== 2 || $device === '' ||
             ($message['device_id'] ?? '') !== $device || ($message['event'] ?? '') !== 'paired') {
             return false;
@@ -403,28 +412,28 @@ class ESPSprachassistent extends IPSModule
 
     private function CompletePairing(): void
     {
-        $this->SetBuffer('PairingDeadline', '');
-        $this->SetTimerInterval('PairingStatus', 0);
+        $this->DSetBuffer('PairingDeadline', '');
+        $this->DSetTimerInterval('PairingStatus', 0);
         $this->ShowPairingStatus('Gekoppelt. Der ESP ist verbunden.');
         if ($this->HasConfirmedPairing()) return;
-        $this->WriteAttributeInteger('LinkSeen', time());
-        $this->SetBuffer('PairingRefresh', '1');
-        $this->SetTimerInterval('MusicTile', 250);
+        $this->DWriteAttributeInteger('LinkSeen', time());
+        $this->DSetBuffer('PairingRefresh', '1');
+        $this->DSetTimerInterval('MusicTile', 250);
     }
 
     private function ShowPairingStatus(string $caption, bool $retry = false): string
     {
-        $this->SetBuffer('PairingCaption', $caption);
-        $this->UpdateFormField('LinkStatus', 'caption', $caption);
-        $this->UpdateFormField('RetryPairing', 'visible', $retry);
+        $this->DSetBuffer('PairingCaption', $caption);
+        $this->DUpdateFormField('LinkStatus', 'caption', $caption);
+        $this->DUpdateFormField('RetryPairing', 'visible', $retry);
         return $caption;
     }
 
-    public function PollPairingStatus(): void
+    private function PollOnePairing(): void
     {
-        $deadline = (int) $this->GetBuffer('PairingDeadline');
+        $deadline = (int) $this->DGetBuffer('PairingDeadline');
         if ($deadline === 0) {
-            $this->SetTimerInterval('PairingStatus', 0);
+            $this->DSetTimerInterval('PairingStatus', 0);
             return;
         }
         try {
@@ -440,15 +449,15 @@ class ESPSprachassistent extends IPSModule
             $caption = $error->getMessage();
         }
         if (time() >= $deadline) {
-            $this->SetBuffer('PairingDeadline', '');
-            $this->SetTimerInterval('PairingStatus', 0);
+            $this->DSetBuffer('PairingDeadline', '');
+            $this->DSetTimerInterval('PairingStatus', 0);
             $this->ShowPairingStatus($caption, true);
         }
     }
 
     public function HasConfirmedPairing(): bool
     {
-        return $this->ReadAttributeInteger('LinkSeen') > 0;
+        return $this->DReadAttributeInteger('LinkSeen') > 0;
     }
 
     private function LinkSummary(array $status): string
@@ -463,7 +472,7 @@ class ESPSprachassistent extends IPSModule
         if ($this->LinkConfirmed($status)) {
             return 'Gekoppelt. Der ESP ist verbunden.';
         }
-        if ($this->ReadAttributeString('LinkToken') !== '') {
+        if ($this->DReadAttributeString('LinkToken') !== '') {
             $code = (int) ($link['last_http'] ?? 0);
             return $code ? sprintf('Der Webhook hat noch keine Kopplung bestätigt (HTTP %d).', $code)
                 : 'Keine Rückmeldung vom ESP. Symcon-Adresse und HTTP-Port prüfen und erneut koppeln.';
@@ -565,7 +574,7 @@ class ESPSprachassistent extends IPSModule
         return 'data:application/zip;base64,' . base64_encode($archive);
     }
 
-    public function GetConfigurationForm(): string
+    private function OneForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
         $support = array_shift($form['actions']);
@@ -574,7 +583,7 @@ class ESPSprachassistent extends IPSModule
                 $form['elements'][$index]['options'] = $this->CentreOptions();
             }
         }
-        if (trim($this->ReadPropertyString('Address')) === '') {
+        if (trim($this->DReadPropertyString('Address')) === '') {
             $form['actions'][] = $support;
             return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         }
@@ -583,12 +592,12 @@ class ESPSprachassistent extends IPSModule
         try {
             $status = $this->DeviceStatus();
             $paired = $this->LinkConfirmed($status);
-            $pairing = (int) $this->GetBuffer('PairingDeadline') > time();
-            $attempted = $this->GetBuffer('PairingAttempt') === $this->PairingKey();
+            $pairing = (int) $this->DGetBuffer('PairingDeadline') > time();
+            $attempted = $this->DGetBuffer('PairingAttempt') === $this->PairingKey();
             $form['actions'][0]['visible'] = !$paired && !$pairing && ($attempted || $this->HasConfirmedPairing());
             $form['actions'][1]['caption'] = match (true) {
                 $paired => $this->LinkSummary($status),
-                $pairing, $attempted => $this->GetBuffer('PairingCaption') ?: $this->LinkSummary($status),
+                $pairing, $attempted => $this->DGetBuffer('PairingCaption') ?: $this->LinkSummary($status),
                 $this->HasConfirmedPairing() => $this->LinkSummary($status),
                 default => 'Automatische Kopplung wird vorbereitet.',
             };
@@ -663,12 +672,12 @@ class ESPSprachassistent extends IPSModule
             }
         } catch (RuntimeException $error) {
             $form['actions'][0]['visible'] = $this->HasConfirmedPairing() ||
-                ($this->GetBuffer('PairingDeadline') === '' && $this->GetBuffer('PairingAttempt') === $this->PairingKey());
+                ($this->DGetBuffer('PairingDeadline') === '' && $this->DGetBuffer('PairingAttempt') === $this->PairingKey());
             $form['actions'][1]['caption'] = $error->getMessage();
             $form['actions'][2]['caption'] = $this->DeviceSummary([]);
         }
         if (!$this->SelectedCentre() && isset($status['voice_targets']) && !empty($paired)) {
-            $preview = json_decode($this->GetBuffer('SpeechPreview'), true);
+            $preview = json_decode($this->DGetBuffer('SpeechPreview'), true);
             $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'Sprachlautsprecher im Heimnetz', 'items' => [
                 ['type' => 'Button', 'caption' => 'Sprachlautsprecher suchen', 'onClick' => 'echo ESPVOICE_FindSpeechPlayers($id);'],
                 ['type' => 'Label', 'caption' => $preview ? implode(', ', array_column($preview['targets'], 'name')) :
@@ -686,8 +695,8 @@ class ESPSprachassistent extends IPSModule
     private function DeviceSummary(array $status): string
     {
         $version = $status['update']['installed_version'] ?? $status['firmware'] ?? '';
-        if ($version !== '') $this->SetBuffer('LastFirmwareVersion', $version);
-        $firmware = $version ?: $this->GetBuffer('LastFirmwareVersion');
+        if ($version !== '') $this->DSetBuffer('LastFirmwareVersion', $version);
+        $firmware = $version ?: $this->DGetBuffer('LastFirmwareVersion');
         $detail = $status === [] ? 'ESP nicht erreichbar · Kein aktueller Abgleich'
             : (!$this->LinkConfirmed($status) ? 'Kopplung ausstehend'
                 : (($status['update']['boot_confirmed'] ?? true) ? 'Mit ESP synchronisiert' : 'Warte auf Bestätigung des Neustarts'));
@@ -697,9 +706,15 @@ class ESPSprachassistent extends IPSModule
     private function UpdateDeviceSummary(array $status): void
     {
         $caption = $this->DeviceSummary($status);
-        if ($caption !== $this->GetBuffer('DeviceSummaryCaption')) {
-            $this->SetBuffer('DeviceSummaryCaption', $caption);
-            $this->UpdateFormField('DeviceSummary', 'caption', $caption);
+        if (!empty($status['symcon']['device_name'])) $this->DSetBuffer('ReportedName', $status['symcon']['device_name']);
+        $this->DSetBuffer('Activity', !$status ? 'Offline' : (!empty($status['active']) ? 'Gespräch aktiv' : 'Bereit'));
+        if ($status) {
+            $field = $this->DeviceSettings($status)['voice_output'] ?? [];
+            $this->DSetBuffer('Output', array_column($field['options'] ?? [], 'caption', 'value')[$field['value'] ?? ''] ?? '');
+        }
+        if ($caption !== $this->DGetBuffer('DeviceSummaryCaption')) {
+            $this->DSetBuffer('DeviceSummaryCaption', $caption);
+            $this->DUpdateFormField('DeviceSummary', 'caption', $caption);
         }
     }
 
@@ -749,9 +764,9 @@ class ESPSprachassistent extends IPSModule
     {
         foreach ($this->AccessStatusFields($status) as $field) {
             $buffer = $field['name'] . 'Caption';
-            if ($this->GetBuffer($buffer) !== $field['caption']) {
-                $this->SetBuffer($buffer, $field['caption']);
-                $this->UpdateFormField($field['name'], 'caption', $field['caption']);
+            if ($this->DGetBuffer($buffer) !== $field['caption']) {
+                $this->DSetBuffer($buffer, $field['caption']);
+                $this->DUpdateFormField($field['name'], 'caption', $field['caption']);
             }
         }
     }
@@ -809,7 +824,7 @@ class ESPSprachassistent extends IPSModule
     {
         $version = (string) ($channel['available'] ?? '');
         $hash = (string) ($channel['sha256'] ?? '');
-        $this->SetBuffer($test ? 'TestFirmwareOffer' : 'FirmwareOffer',
+        $this->DSetBuffer($test ? 'TestFirmwareOffer' : 'FirmwareOffer',
             $version !== '' && preg_match('/\A[0-9a-f]{64}\z/i', $hash) ? $version . '|' . $hash : '');
     }
 
@@ -817,13 +832,13 @@ class ESPSprachassistent extends IPSModule
     {
         $update = $status['update'];
         $this->UpdateDeviceSummary($status);
-        $this->UpdateFormField('InstalledFirmware', 'caption', 'Installiert · ' . ($update['installed_version'] ?? 'unbekannt'));
+        $this->DUpdateFormField('InstalledFirmware', 'caption', 'Installiert · ' . ($update['installed_version'] ?? 'unbekannt'));
         foreach ([false, true] as $test) {
             if ($test && !isset($update['test'])) continue;
             $this->RememberFirmwareOffer($test, $test ? $update['test'] : $update);
             foreach (self::FirmwareFields($status, $test) as $field) {
-                $this->UpdateFormField($field['name'], 'caption', $field['caption']);
-                if (isset($field['enabled'])) $this->UpdateFormField($field['name'], 'enabled', $field['enabled']);
+                $this->DUpdateFormField($field['name'], 'caption', $field['caption']);
+                if (isset($field['enabled'])) $this->DUpdateFormField($field['name'], 'enabled', $field['enabled']);
             }
         }
     }
@@ -834,11 +849,11 @@ class ESPSprachassistent extends IPSModule
         try {
             $status = $this->PairedStatus();
             $url = $this->ConfigureTestFirmware($url);
-            $this->UpdateFormField('TestFirmwareAddress', 'value', $url);
+            $this->DUpdateFormField('TestFirmwareAddress', 'value', $url);
         } catch (RuntimeException $error) {
             $channel = $status['update']['test'] ?? [];
-            if (isset($channel['url'])) $this->UpdateFormField('TestFirmwareAddress', 'value', $channel['url']);
-            $this->UpdateFormField('TestFirmwareStatus', 'caption', $error->getMessage());
+            if (isset($channel['url'])) $this->DUpdateFormField('TestFirmwareAddress', 'value', $channel['url']);
+            $this->DUpdateFormField('TestFirmwareStatus', 'caption', $error->getMessage());
         }
     }
 
@@ -859,12 +874,12 @@ class ESPSprachassistent extends IPSModule
         try {
             $status = $this->PairedStatus();
             $this->Api('/api/update', ['action' => 'auto_install', 'enabled' => $enabled], 5);
-            $this->UpdateFormField('FirmwareStatus', 'caption', 'Update-Einstellung am ESP gespeichert.');
+            $this->DUpdateFormField('FirmwareStatus', 'caption', 'Update-Einstellung am ESP gespeichert.');
         } catch (RuntimeException $error) {
             if (isset($status['update']['auto_install'])) {
-                $this->UpdateFormField('AutoFirmware', 'value', $status['update']['auto_install']);
+                $this->DUpdateFormField('AutoFirmware', 'value', $status['update']['auto_install']);
             }
-            $this->UpdateFormField('FirmwareStatus', 'caption', $error->getMessage());
+            $this->DUpdateFormField('FirmwareStatus', 'caption', $error->getMessage());
         }
     }
 
@@ -874,9 +889,9 @@ class ESPSprachassistent extends IPSModule
         try {
             $this->PairedStatus();
             $this->StartFirmwareCheck($test);
-            $this->UpdateFormField($name . 'Status', 'caption', 'Der ESP sucht nach einem Update …');
+            $this->DUpdateFormField($name . 'Status', 'caption', 'Der ESP sucht nach einem Update …');
         } catch (RuntimeException $error) {
-            $this->UpdateFormField($name . 'Status', 'caption', $error->getMessage());
+            $this->DUpdateFormField($name . 'Status', 'caption', $error->getMessage());
         }
     }
 
@@ -891,11 +906,11 @@ class ESPSprachassistent extends IPSModule
         $name = $test ? 'TestFirmware' : 'Firmware';
         try {
             $status = $this->PairedStatus();
-            $offer = explode('|', $this->GetBuffer($name . 'Offer'), 2);
+            $offer = explode('|', $this->DGetBuffer($name . 'Offer'), 2);
             $this->StartFirmwareInstall($test, $status, $offer);
-            $this->UpdateFormField($name . 'Status', 'caption', 'Der ESP lädt die Firmware …');
+            $this->DUpdateFormField($name . 'Status', 'caption', 'Der ESP lädt die Firmware …');
         } catch (RuntimeException $error) {
-            $this->UpdateFormField($name . 'Status', 'caption', $error->getMessage());
+            $this->DUpdateFormField($name . 'Status', 'caption', $error->getMessage());
         }
     }
 
@@ -914,18 +929,18 @@ class ESPSprachassistent extends IPSModule
 
     private function WatchFirmware(bool $test, string $expected, int $seconds): void
     {
-        $this->SetBuffer('FirmwareWatch', json_encode([$test, $expected, time() + $seconds], JSON_THROW_ON_ERROR));
+        $this->DSetBuffer('FirmwareWatch', json_encode([$test, $expected, time() + $seconds], JSON_THROW_ON_ERROR));
         foreach (['FirmwareInstall', 'TestFirmwareInstall', 'FirmwareCheck', 'TestFirmwareCheck'] as $field) {
-            $this->UpdateFormField($field, 'enabled', false);
+            $this->DUpdateFormField($field, 'enabled', false);
         }
-        $this->SetTimerInterval('FirmwareStatus', 1500);
+        $this->DSetTimerInterval('FirmwareStatus', 1500);
     }
 
-    public function PollFirmwareStatus(): void
+    private function PollOneFirmware(): void
     {
-        $watch = json_decode($this->GetBuffer('FirmwareWatch'), true);
+        $watch = json_decode($this->DGetBuffer('FirmwareWatch'), true);
         if (!$watch) {
-            $this->SetTimerInterval('FirmwareStatus', 0);
+            $this->DSetTimerInterval('FirmwareStatus', 0);
             return;
         }
         [$test, $expected, $deadline] = $watch;
@@ -936,20 +951,20 @@ class ESPSprachassistent extends IPSModule
             $update = $status['update'];
             $this->UpdateFirmwareStatus($status);
             if ($expected !== '' && ($update['installed_version'] ?? '') === $expected && ($update['boot_confirmed'] ?? false)) {
-                $this->UpdateFormField($name . 'Status', 'caption', $expected . ' installiert und Neustart bestätigt.');
+                $this->DUpdateFormField($name . 'Status', 'caption', $expected . ' installiert und Neustart bestätigt.');
                 $stop = true;
             } elseif (!($update['busy'] ?? false) && ($expected === '' || ($update['boot_confirmed'] ?? false))) {
                 $stop = true;
             } elseif ($stop) {
-                $this->UpdateFormField($name . 'Status', 'caption', 'Der Abschluss wurde noch nicht bestätigt. Installierte Version prüfen.');
+                $this->DUpdateFormField($name . 'Status', 'caption', 'Der Abschluss wurde noch nicht bestätigt. Installierte Version prüfen.');
             }
         } catch (RuntimeException $error) {
             $this->UpdateDeviceSummary([]);
-            if ($stop) $this->UpdateFormField($name . 'Status', 'caption', $error->getMessage());
+            if ($stop) $this->DUpdateFormField($name . 'Status', 'caption', $error->getMessage());
         }
         if ($stop) {
-            $this->SetBuffer('FirmwareWatch', '');
-            $this->SetTimerInterval('FirmwareStatus', 0);
+            $this->DSetBuffer('FirmwareWatch', '');
+            $this->DSetTimerInterval('FirmwareStatus', 0);
         }
     }
 
@@ -1003,13 +1018,13 @@ class ESPSprachassistent extends IPSModule
                 if (!$status) $this->ReloadForm();
             }
         }
-        if ($field === 'address' && isset($status['url'])) $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url']);
-        if (isset($status['enabled'])) $this->UpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
+        if ($field === 'address' && isset($status['url'])) $this->DUpdateFormField('DiagnosticsAddress', 'value', $status['url']);
+        if (isset($status['enabled'])) $this->DUpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
         if (isset($status['wake_training'])) {
-            $this->UpdateFormField('DiagnosticsTraining', 'value', $status['wake_training']);
-            $this->UpdateFormField('DiagnosticsTraining', 'enabled', !empty($status['active']) || $status['wake_training']);
+            $this->DUpdateFormField('DiagnosticsTraining', 'value', $status['wake_training']);
+            $this->DUpdateFormField('DiagnosticsTraining', 'enabled', !empty($status['active']) || $status['wake_training']);
         }
-        $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $message);
+        $this->DUpdateFormField('DiagnosticsUploadStatus', 'caption', $message);
     }
 
     // Compatibility with forms still open during a module update.
@@ -1028,13 +1043,13 @@ class ESPSprachassistent extends IPSModule
             if ($training !== null && isset($status['wake_training'])) {
                 $this->SyncLegacyTrainingWords($status, $training);
             }
-            $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url'] ?? $url);
-            $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $enabled ? 'Diagnose-Upload aktiv.' : 'Diagnose-Upload aus.');
+            $this->DUpdateFormField('DiagnosticsAddress', 'value', $status['url'] ?? $url);
+            $this->DUpdateFormField('DiagnosticsUploadStatus', 'caption', $enabled ? 'Diagnose-Upload aktiv.' : 'Diagnose-Upload aus.');
         } catch (RuntimeException $error) {
-            if (isset($status['url'])) $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url']);
-            if (isset($status['enabled'])) $this->UpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
-            if (isset($status['wake_training'])) $this->UpdateFormField('DiagnosticsTraining', 'value', $status['wake_training']);
-            $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $error->getMessage());
+            if (isset($status['url'])) $this->DUpdateFormField('DiagnosticsAddress', 'value', $status['url']);
+            if (isset($status['enabled'])) $this->DUpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
+            if (isset($status['wake_training'])) $this->DUpdateFormField('DiagnosticsTraining', 'value', $status['wake_training']);
+            $this->DUpdateFormField('DiagnosticsUploadStatus', 'caption', $error->getMessage());
         }
     }
 
@@ -1058,7 +1073,7 @@ class ESPSprachassistent extends IPSModule
     private function LinkConfirmed(array $status): bool
     {
         $link = $status['symcon_link'];
-        return $this->ReadAttributeInteger('LinkSeen') > 0 && ($link['configured'] ?? false) &&
+        return $this->DReadAttributeInteger('LinkSeen') > 0 && ($link['configured'] ?? false) &&
             ($link['authenticated'] ?? $status['web_password_set'] ?? false);
     }
 
@@ -1067,8 +1082,8 @@ class ESPSprachassistent extends IPSModule
         try {
             $status = $this->PairedStatus();
             $this->WriteAccess($openai, $endpoint, $token, $status);
-            $this->UpdateFormField('OpenAIInput', 'value', '');
-            $this->UpdateFormField('MCPTokenInput', 'value', '');
+            $this->DUpdateFormField('OpenAIInput', 'value', '');
+            $this->DUpdateFormField('MCPTokenInput', 'value', '');
             return 'Zugangsdaten am ESP gespeichert.';
         } catch (RuntimeException $error) {
             return $error->getMessage();
@@ -1079,10 +1094,10 @@ class ESPSprachassistent extends IPSModule
     {
         try {
             [, $message] = $this->StartAccessChecks($openai, $endpoint, $token, $this->PairedStatus());
-            $this->UpdateFormField('AccessFeedback', 'caption', $message);
+            $this->DUpdateFormField('AccessFeedback', 'caption', $message);
         } catch (RuntimeException $error) {
-            $this->SetBuffer('DeviceSummaryNext', '0');
-            $this->UpdateFormField('AccessFeedback', 'caption', $error->getMessage());
+            $this->DSetBuffer('DeviceSummaryNext', '0');
+            $this->DUpdateFormField('AccessFeedback', 'caption', $error->getMessage());
         }
     }
 
@@ -1092,10 +1107,10 @@ class ESPSprachassistent extends IPSModule
             throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
         }
         $this->WriteAccess($openai, $endpoint, $token, $status);
-        $this->UpdateFormField('OpenAIInput', 'value', '');
-        $this->UpdateFormField('MCPTokenInput', 'value', '');
+        $this->DUpdateFormField('OpenAIInput', 'value', '');
+        $this->DUpdateFormField('MCPTokenInput', 'value', '');
         $status = $this->PairedStatus();
-        if ($endpoint !== '') $this->UpdateFormField('MCPAddressInput', 'value', (string) ($status['symcon']['endpoint'] ?? ''));
+        if ($endpoint !== '') $this->DUpdateFormField('MCPAddressInput', 'value', (string) ($status['symcon']['endpoint'] ?? ''));
         $checks = [];
         $messages = [];
         if ($status['key_set'] ?? $status['key_saved'] ?? false) {
@@ -1121,7 +1136,7 @@ class ESPSprachassistent extends IPSModule
             }
             $poll = true;
         }
-        if ($poll) $this->SetBuffer('AccessCheckDeadline', (string) (time() + 90));
+        if ($poll) $this->DSetBuffer('AccessCheckDeadline', (string) (time() + 90));
         $this->UpdateAccessStatus($status);
         return [$status, implode(' ', $messages)];
     }
@@ -1154,15 +1169,10 @@ class ESPSprachassistent extends IPSModule
 
     private function SettingsSources(): array
     {
-        if (!function_exists('ESPVOICE_HasConfirmedPairing')) return [];
         $sources = [];
-        foreach (IPS_GetInstanceListByModuleID(self::MODULE) as $id) {
-            if ($id === $this->InstanceID ||
-                in_array(@IPS_GetInstance($id)['InstanceStatus'] ?? IS_NOTCREATED, [IS_CREATING, IS_DELETING, IS_NOTCREATED], true) ||
-                !ESPVOICE_HasConfirmedPairing($id)) {
-                continue;
-            }
-            $sources[] = ['caption' => IPS_GetName($id), 'value' => $id];
+        foreach ($this->FleetDevicesArray() as $row) {
+            if ($row['key'] !== $this->Key() && $this->At($row['key'], fn() => $this->HasConfirmedPairing()))
+                $sources[] = ['caption' => $row['name'], 'value' => $row['key']];
         }
         usort($sources, static fn (array $a, array $b): int => strnatcasecmp($a['caption'], $b['caption']));
         return $sources;
@@ -1191,7 +1201,7 @@ class ESPSprachassistent extends IPSModule
 
     public function SetupDeviceIdentifier(): string
     {
-        return $this->HasConfirmedPairing() ? $this->ReadAttributeString('LinkDevice') : '';
+        return $this->HasConfirmedPairing() ? $this->DReadAttributeString('LinkDevice') : '';
     }
 
     public function SealSetupProfile(string $recipient): string
@@ -1217,17 +1227,17 @@ class ESPSprachassistent extends IPSModule
         if (($setup['source'] ?? '') !== $this->ApprovedSetupSource()) {
             return 'Am ESP ist eine Übernahme vorbereitet. Wähle «Übernahme bestätigen», um sie auszuführen.';
         }
-        return $this->GetBuffer('FirstSetupMessage') ?: 'Die Übernahme vom bisherigen ESP wird vorbereitet.';
+        return $this->DGetBuffer('FirstSetupMessage') ?: 'Die Übernahme vom bisherigen ESP wird vorbereitet.';
     }
 
     private function ApprovedSetupSource(): string
     {
-        return $this->ReadPropertyString('SetupSourceDevice') ?: $this->ReadAttributeString('SetupDiscoverySource');
+        return $this->DReadPropertyString('SetupSourceDevice') ?: $this->DReadAttributeString('SetupDiscoverySource');
     }
 
     private function ReportPreparedSetupFailure(array $status, string $message): void
     {
-        $this->SetBuffer('FirstSetupMessage', $message);
+        $this->DSetBuffer('FirstSetupMessage', $message);
         if (!($status['first_setup']['supports_existing'] ?? false)) return;
         try {
             $this->Api('/api/setup-transfer', ['action' => 'notice', 'message' => $message], 3);
@@ -1236,9 +1246,8 @@ class ESPSprachassistent extends IPSModule
 
     private function FindSetupSource(string $device): int
     {
-        if (!function_exists('ESPVOICE_SetupDeviceIdentifier')) return 0;
         foreach ($this->SettingsSources() as $option) {
-            if (ESPVOICE_SetupDeviceIdentifier($option['value']) === $device) return $option['value'];
+            if ($this->At($option['value'], fn() => $this->SetupDeviceIdentifier()) === $device) return $option['value'];
         }
         return 0;
     }
@@ -1247,14 +1256,14 @@ class ESPSprachassistent extends IPSModule
     {
         $setup = $status['first_setup'] ?? [];
         if (!$this->LinkConfirmed($status)) return $status;
-        if ($this->ReadPropertyBoolean('ApproveFirstSetup') && !$this->ReadAttributeBoolean('SetupDiscoverySeen') &&
+        if ($this->DReadPropertyBoolean('ApproveFirstSetup') && !$this->DReadAttributeBoolean('SetupDiscoverySeen') &&
             isset($setup['stage'])) {
             // The administrator may have opened Discovery before the mobile selection was made.
-            $this->WriteAttributeBoolean('SetupDiscoverySeen', true);
+            $this->DWriteAttributeBoolean('SetupDiscoverySeen', true);
             $selected = $setup['source'] ?? '';
             if ($setup['stage'] === 'waiting' && $this->ApprovedSetupSource() === '' &&
                 is_string($selected) && preg_match('/\A[0-9a-f]{12}\z/', $selected)) {
-                $this->WriteAttributeString('SetupDiscoverySource', $selected);
+                $this->DWriteAttributeString('SetupDiscoverySource', $selected);
             }
         }
         if (($setup['stage'] ?? '') !== 'waiting') return $status;
@@ -1268,8 +1277,8 @@ class ESPSprachassistent extends IPSModule
             $this->ReportPreparedSetupFailure($status, $error->getMessage());
         }
         $message = $this->FirstSetupMessage($status);
-        $this->UpdateFormField('FirstSetupStatus', 'caption', $message);
-        $this->UpdateFormField('FirstSetupStatus', 'visible', $message !== '');
+        $this->DUpdateFormField('FirstSetupStatus', 'caption', $message);
+        $this->DUpdateFormField('FirstSetupStatus', 'visible', $message !== '');
         return $status;
     }
 
@@ -1287,8 +1296,8 @@ class ESPSprachassistent extends IPSModule
             if (isset($status) && ($status['first_setup']['source'] ?? '') === $device)
                 $this->ReportPreparedSetupFailure($status, $message);
         }
-        $this->UpdateFormField('FirstSetupStatus', 'caption', $message);
-        $this->UpdateFormField('FirstSetupStatus', 'visible', true);
+        $this->DUpdateFormField('FirstSetupStatus', 'caption', $message);
+        $this->DUpdateFormField('FirstSetupStatus', 'visible', true);
     }
 
     private function TransferSettingsFrom(int $source, array $status): array
@@ -1305,15 +1314,15 @@ class ESPSprachassistent extends IPSModule
             throw new RuntimeException('Die verschlüsselte Übernahme ist über diese Symcon-Kopplung momentan nicht erreichbar.');
         if (($status['active'] ?? false) || ($status['update']['busy'] ?? false))
             throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
-        $device = function_exists('ESPVOICE_SetupDeviceIdentifier') ? ESPVOICE_SetupDeviceIdentifier($source) : '';
+        $device = $this->At($source, fn() => $this->SetupDeviceIdentifier());
         if (!preg_match('/\A[0-9a-f]{12}\z/', $device) || ($waiting && ($setup['source'] ?? '') !== $device))
             throw new RuntimeException('Der gewählte ESP stimmt nicht mit der vorbereiteten Quelle überein.');
         $request = ['action' => 'offer', 'source' => $device];
         if (!$waiting) $request['existing'] = true;
         $offer = $this->Api('/api/setup-transfer', $request, 10);
         $recipient = $offer['recipient'] ?? '';
-        $capsule = is_string($recipient) && function_exists('ESPVOICE_SealSetupProfile') ?
-            ESPVOICE_SealSetupProfile($source, $recipient) : '';
+        $capsule = is_string($recipient) ?
+            $this->At($source, fn() => $this->SealSetupProfile($recipient)) : '';
         if ($capsule === '') throw new RuntimeException('Der gewählte ESP konnte das Profil nicht liefern. Er muss gekoppelt sein und mindestens Beta 0.50.89 verwenden.');
         $previous = array_map(static fn (array $field) => $field['value'], $this->PortableFields($status));
         $confirmed = static fn (array $state): bool => ($setup['supports_existing'] ?? false)
@@ -1335,7 +1344,7 @@ class ESPSprachassistent extends IPSModule
             }
             if (!$done) throw $error;
         }
-        $this->SetBuffer('FirstSetupMessage', '');
+        $this->DSetBuffer('FirstSetupMessage', '');
         $this->ReloadForm();
         $this->UpdateVisualizationValue(json_encode(['event' => 'music_configuration_changed'], JSON_THROW_ON_ERROR));
         return [$status, 'Einstellungen und Zugangsdaten von «' . $sources[$source] . '» übernommen.'];
@@ -1348,7 +1357,7 @@ class ESPSprachassistent extends IPSModule
         } catch (RuntimeException $error) {
             $message = $error->getMessage();
         }
-        $this->UpdateFormField('DeviceSettingsStatus', 'caption', $message);
+        $this->DUpdateFormField('DeviceSettingsStatus', 'caption', $message);
     }
 
     private function ApplySettingsFrom(int $source, array $status): array
@@ -1358,8 +1367,7 @@ class ESPSprachassistent extends IPSModule
         if (($status['active'] ?? false) || ($status['update']['busy'] ?? false)) {
             throw new RuntimeException('Bitte zuerst das Gespräch oder das Update abwarten.');
         }
-        $profile = function_exists('ESPVOICE_ReadPortableSettings')
-            ? json_decode((string) ESPVOICE_ReadPortableSettings($source), true, 6) : null;
+        $profile = json_decode($this->At($source, fn() => $this->ReadPortableSettings()), true, 6);
         if (!is_array($profile)) {
             throw new RuntimeException('Die Einstellungen von «' . $sources[$source] . '» konnten nicht gelesen werden.');
         }
@@ -1384,7 +1392,7 @@ class ESPSprachassistent extends IPSModule
         $actual = array_intersect_key($this->PortableFields($status), $pending);
         $actualValues = array_map(static fn (array $field) => $field['value'], $actual);
         foreach ($actual as $field) {
-            $this->UpdateFormField($field['name'], 'value', $field['value']);
+            $this->DUpdateFormField($field['name'], 'value', $field['value']);
         }
         if (array_replace($pending, $actualValues) !== $pending || count($actualValues) !== count($pending)) {
             throw new RuntimeException('Der ESP hat nicht alle Werte bestätigt. Die tatsächlich gespeicherten Einstellungen werden angezeigt.');
@@ -1400,8 +1408,8 @@ class ESPSprachassistent extends IPSModule
 
     public function ShowDeviceSpeechVolume(string $target): void
     {
-        $this->UpdateFormField('DeviceSetting_speech_volume', 'visible', $target === 'esp');
-        $this->UpdateFormField('DeviceSetting_sonos_speech_volume', 'visible', $target !== 'esp');
+        $this->DUpdateFormField('DeviceSetting_speech_volume', 'visible', $target === 'esp');
+        $this->DUpdateFormField('DeviceSetting_sonos_speech_volume', 'visible', $target !== 'esp');
     }
 
     public function RefreshDeviceSettingsDialog(): string
@@ -1409,10 +1417,10 @@ class ESPSprachassistent extends IPSModule
         try {
             $fields = $this->DeviceSettings($this->PairedStatus());
             foreach ($fields as $field) {
-                $this->UpdateFormField($field['name'], 'value', $field['value']);
-                $this->UpdateFormField($field['name'], 'visible', $field['visible'] ?? true);
+                $this->DUpdateFormField($field['name'], 'value', $field['value']);
+                $this->DUpdateFormField($field['name'], 'visible', $field['visible'] ?? true);
             }
-            $this->UpdateFormField('DeviceSettingsBaseline', 'value', $this->DeviceSettingsBaseline($fields));
+            $this->DUpdateFormField('DeviceSettingsBaseline', 'value', $this->DeviceSettingsBaseline($fields));
             return '';
         } catch (RuntimeException $error) {
             return $error->getMessage();
@@ -1436,10 +1444,10 @@ class ESPSprachassistent extends IPSModule
             }
             $pending = $this->ValidateChanges($changes, $fields);
             $this->ApplyDeviceSettings($pending, $status);
-            $this->UpdateFormField('DeviceSettingsStatus', 'caption', 'Einstellungen am ESP gespeichert.');
+            $this->DUpdateFormField('DeviceSettingsStatus', 'caption', 'Einstellungen am ESP gespeichert.');
             return '';
         } catch (RuntimeException $error) {
-            $this->UpdateFormField('DeviceSettingsStatus', 'caption', $error->getMessage());
+            $this->DUpdateFormField('DeviceSettingsStatus', 'caption', $error->getMessage());
             return $error->getMessage();
         }
     }
@@ -1502,9 +1510,9 @@ class ESPSprachassistent extends IPSModule
             $path = isset($status['voice_targets']) ? '/api/voice-targets' : '/api/music/targets';
             $this->Api($path, ['action' => 'voice_output', 'target_id' => $changes['voice_output'], 'enabled' => true], 5);
             if (isset($status['sonos_speech_volume'])) {
-                $this->UpdateFormField('DeviceSetting_sonos_speech_volume', 'visible', $changes['voice_output'] !== 'esp');
+                $this->DUpdateFormField('DeviceSetting_sonos_speech_volume', 'visible', $changes['voice_output'] !== 'esp');
                 if (isset($status['speech_volume'])) {
-                    $this->UpdateFormField('DeviceSetting_speech_volume', 'visible', $changes['voice_output'] === 'esp');
+                    $this->DUpdateFormField('DeviceSetting_speech_volume', 'visible', $changes['voice_output'] === 'esp');
                 }
             }
         }
@@ -1561,10 +1569,13 @@ class ESPSprachassistent extends IPSModule
 
         $reply = ['request_id' => $id];
         try {
-            $reply['result'] = $this->DeviceRequest($request);
+            $key = $request['key'] ?? $this->InstanceID;
+            if ($this->Retired() || !in_array($key, $this->ActiveKeys(), true)) throw new RuntimeException('Unbekannter ESP.');
+            $reply['result'] = $this->At($key, fn() => $this->DeviceRequest($request));
         } catch (RuntimeException $error) {
             $reply['error'] = $error->getMessage();
         }
+        $reply['devices'] = $this->FleetDevicesArray();
         $this->UpdateVisualizationValue(json_encode($reply, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
@@ -1589,7 +1600,7 @@ class ESPSprachassistent extends IPSModule
                 $status = $this->PairedStatus();
             }
             $message = 'Einstellungen am ESP gespeichert.';
-            $this->UpdateFormField('DeviceSettingsStatus', 'caption', $message);
+            $this->DUpdateFormField('DeviceSettingsStatus', 'caption', $message);
         } elseif ($action === 'copy_settings') {
             if (!$admin) throw new RuntimeException('Geräteübergreifende Einstellungen können nur als Symcon-Administrator übernommen werden.');
             $source = $request['source'] ?? null;
@@ -1639,6 +1650,7 @@ class ESPSprachassistent extends IPSModule
         } elseif ($action !== 'state') {
             throw new RuntimeException('Unbekannte Geräteaktion.');
         }
+        $this->UpdateDeviceSummary($status);
         $history = $status['wake']['cloud_history'] ?? null;
         if (!is_array($history)) {
             try {
@@ -1650,7 +1662,7 @@ class ESPSprachassistent extends IPSModule
         return [
             'name' => $this->DeviceTileName($status),
             'summary' => $this->DeviceSummary($status),
-            'firmware' => $this->GetBuffer('LastFirmwareVersion'),
+            'firmware' => $this->DGetBuffer('LastFirmwareVersion'),
             'active' => (bool) ($status['active'] ?? false),
             'settings' => $this->DeviceSettings($status),
             'settings_sources' => $admin ? $this->SettingsSources() : [],
@@ -1713,12 +1725,12 @@ class ESPSprachassistent extends IPSModule
             case 'auto':
                 $enabled = self::TileToggle($request);
                 $this->Api('/api/update', ['action' => 'auto_install', 'enabled' => $enabled], 5);
-                $this->UpdateFormField('AutoFirmware', 'value', $enabled);
+                $this->DUpdateFormField('AutoFirmware', 'value', $enabled);
                 return 'Einstellung gespeichert.';
             case 'address':
                 if (!$admin || !$test) throw new RuntimeException('Den Testlink kann ein Symcon-Administrator ändern.');
                 $url = $this->ConfigureTestFirmware(self::TileInput($request, 'url', 1024));
-                $this->UpdateFormField('TestFirmwareAddress', 'value', $url);
+                $this->DUpdateFormField('TestFirmwareAddress', 'value', $url);
                 return $url === '' ? 'Testlink entfernt.' : 'Testlink gespeichert.';
         }
         throw new RuntimeException('Unbekannte Firmware-Aktion.');
@@ -1751,7 +1763,7 @@ class ESPSprachassistent extends IPSModule
 
     private function Ip(): string
     {
-        $address = preg_replace('~\Ahttp://~i', '', trim($this->ReadPropertyString('Address')));
+        $address = preg_replace('~\Ahttp://~i', '', trim($this->DReadPropertyString('Address')));
         $ip = preg_replace('~(?::80)?/?\z~', '', $address);
         if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
             throw new RuntimeException('Bitte die lokale IPv4-Adresse des ESP speichern, zum Beispiel http://192.168.1.50.');
@@ -1765,7 +1777,7 @@ class ESPSprachassistent extends IPSModule
         if (!function_exists('curl_init')) {
             throw new RuntimeException('Die PHP-cURL-Erweiterung von Symcon ist nicht verfügbar.');
         }
-        $password = $this->ReadPropertyString('WebPassword');
+        $password = $this->DReadPropertyString('WebPassword');
         $client = curl_init('http://' . $ip . $path);
         if ($client === false) {
             throw new RuntimeException('Verbindung zum ESP konnte nicht vorbereitet werden.');
@@ -1775,9 +1787,9 @@ class ESPSprachassistent extends IPSModule
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROXY => '',
             CURLOPT_HTTPHEADER => ['Accept: application/json', 'Content-Type: application/json', 'X-Home-Voice: 1']
         ];
-        $token = $this->ReadAttributeString('LinkToken');
+        $token = $this->DReadAttributeString('LinkToken');
         if ($token !== '' && ($path === '/api/status' || ($payload !== null && $path !== '/api/symcon-link' &&
-            $this->ReadAttributeInteger('LinkSeen') > 0))) {
+            $this->DReadAttributeInteger('LinkSeen') > 0))) {
             $options[CURLOPT_HTTPHEADER][] = 'X-ESP-Link: ' . $token;
         }
         if ($password !== '') {
@@ -1808,5 +1820,503 @@ class ESPSprachassistent extends IPSModule
             throw new RuntimeException(is_string($detail) && $detail !== '' ? $detail : 'Die Anfrage an den ESP ist fehlgeschlagen.', $code);
         }
         return $response;
+    }
+
+    private function DReadAttributeBoolean(string $field): bool
+    {
+        return $this->slot ? $this->Members()[$this->slot][$field] : $this->ReadAttributeBoolean($field);
+    }
+
+    private function DReadAttributeInteger(string $field): int
+    {
+        return $this->slot ? $this->Members()[$this->slot][$field] : $this->ReadAttributeInteger($field);
+    }
+
+    private function DReadAttributeString(string $field): string
+    {
+        return $this->slot ? $this->Members()[$this->slot][$field] : $this->ReadAttributeString($field);
+    }
+
+    private function DReadPropertyBoolean(string $field): bool
+    {
+        return $this->slot ? $this->Members()[$this->slot][$field] : $this->ReadPropertyBoolean($field);
+    }
+
+    private function DReadPropertyInteger(string $field): int
+    {
+        return $this->slot ? $this->Members()[$this->slot][$field] : $this->ReadPropertyInteger($field);
+    }
+
+    private function DReadPropertyString(string $field): string
+    {
+        return $this->slot ? $this->Members()[$this->slot][$field] : $this->ReadPropertyString($field);
+    }
+
+    private function DWriteAttributeBoolean(string $field, bool $value): void
+    {
+        if ($this->slot) $this->StoreMember($this->slot, [$field => $value]);
+        else $this->WriteAttributeBoolean($field, $value);
+    }
+
+    private function DWriteAttributeInteger(string $field, int $value): void
+    {
+        if ($this->slot) $this->StoreMember($this->slot, [$field => $value]);
+        else $this->WriteAttributeInteger($field, $value);
+    }
+
+    private function DWriteAttributeString(string $field, string $value): void
+    {
+        if ($this->slot) $this->StoreMember($this->slot, [$field => $value]);
+        else $this->WriteAttributeString($field, $value);
+    }
+
+    // The first device keeps its legacy properties. Other devices keep their original
+    // webhook numbers even after their former Symcon objects have been removed.
+    private int $slot = 0;
+
+    private function Key(): int
+    {
+        return $this->slot ?: $this->InstanceID;
+    }
+
+    private function Members(): array
+    {
+        return json_decode($this->ReadAttributeString('Devices') ?: '{}', true, 10, JSON_THROW_ON_ERROR);
+    }
+
+    private function Keys(): array
+    {
+        return [$this->InstanceID, ...array_keys($this->Members())];
+    }
+
+    private function At(int $id, callable $operation): mixed
+    {
+        if (!in_array($id, $this->Keys(), true)) throw new RuntimeException('Unbekannter ESP.');
+        $previous = $this->slot;
+        $this->slot = $id === $this->InstanceID ? 0 : $id;
+        try {
+            return $operation();
+        } finally {
+            $this->slot = $previous;
+        }
+    }
+
+    private function StoreMember(int $key, array $values): void
+    {
+        $lock = 'ESPVoiceDevices' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock, 2000)) throw new RuntimeException('Geräteliste ist belegt.');
+        try {
+            $devices = $this->Members();
+            $devices[$key] = $values + ($devices[$key] ?? []);
+            $this->WriteAttributeString('Devices', json_encode($devices, JSON_THROW_ON_ERROR));
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
+    }
+
+    private function DGetBuffer(string $name): string
+    {
+        return $this->GetBuffer($this->slot ? $this->slot . '_' . $name : $name);
+    }
+
+    private function DSetBuffer(string $name, string $value): void
+    {
+        $this->SetBuffer($this->slot ? $this->slot . '_' . $name : $name, $value);
+    }
+
+    private function Editing(): int
+    {
+        $id = (int) $this->GetBuffer('Editing');
+        return in_array($id, $this->Keys(), true) ? $id : $this->InstanceID;
+    }
+
+    private function DUpdateFormField(string $name, string $field, mixed $value): void
+    {
+        if ($this->Editing() === $this->Key()) $this->UpdateFormField($name, $field, $value);
+    }
+
+    private function DSetTimerInterval(string $name, int $ms): void
+    {
+        if (!$ms && $name !== 'MusicTile') {
+            $buffer = $name === 'FirmwareStatus' ? 'FirmwareWatch' : 'PairingDeadline';
+            foreach ($this->Keys() as $id) {
+                if ($this->At($id, fn() => $this->DGetBuffer($buffer)) !== '') return;
+            }
+        }
+        $this->SetTimerInterval($name, $ms);
+    }
+
+    private function Original(): array
+    {
+        $record = ['name' => IPS_GetName($this->InstanceID)];
+        foreach (['Address', 'WebPassword', 'DeviceID', 'SymconAddress', 'SetupSourceDevice'] as $key)
+            $record[$key] = $this->ReadPropertyString($key);
+        foreach (['ApproveFirstSetup','DiscoveryRequiresPairing'] as $key)
+            $record[$key] = $this->ReadPropertyBoolean($key);
+        $record['MusicCentreID'] = $this->ReadPropertyInteger('MusicCentreID');
+        foreach (['LinkToken','LinkDevice','SetupDiscoverySource'] as $key)
+            $record[$key] = $this->ReadAttributeString($key);
+        $record['LinkSeen'] = $this->ReadAttributeInteger('LinkSeen');
+        $record['SetupDiscoverySeen'] = $this->ReadAttributeBoolean('SetupDiscoverySeen');
+        return $record;
+    }
+
+    public function FleetRole(): int
+    {
+        return $this->ReadAttributeInteger('FleetOwner');
+    }
+
+    public function FleetProof(): string
+    {
+        if (!$this->HasConfirmedPairing() || $this->GetBuffer('FirmwareWatch') !== '' ||
+            $this->GetBuffer('PairingDeadline') !== '' || $this->Members()) return '';
+        return hash('sha256', json_encode($this->Original(), JSON_THROW_ON_ERROR));
+    }
+
+    // Only stage a candidate. The timer independently checks the original instance,
+    // the authenticated device and the route before committing ownership.
+    public function OfferDevice(int $id, string $json): bool
+    {
+        if ($this->FleetRole() !== $this->InstanceID || $id === $this->InstanceID ||
+            !in_array($id, IPS_GetInstanceListByModuleID(self::MODULE), true) || strlen($json) > 8000) return false;
+        $record = $this->Members()[$id] ?? [];
+        if (!$record || (!empty($record['pending']) && !hash_equals($record['proof'], hash('sha256', $json)))) $this->SetBuffer('Incoming' . $id, $json);
+        return empty($record['pending']) && isset($record['proof']) && hash_equals($record['proof'], hash('sha256', $json))
+            && $this->RouteReady($id);
+    }
+
+    private function RouteReady(int $key): bool
+    {
+        $control = IPS_GetInstanceListByModuleID(self::WEBHOOK_CONTROL)[0] ?? 0;
+        if (!$control) return false;
+        foreach (json_decode(IPS_GetProperty($control, 'Hooks'), true) ?: [] as $hook) {
+            if (($hook['Hook'] ?? '') === '/hook/esp-voice-' . $key)
+                return (int) $hook['TargetID'] === $this->InstanceID;
+        }
+        return false;
+    }
+
+    private function VerifiedDevice(): array
+    {
+        $status = $this->PairedStatus();
+        if (empty($status['symcon_link']['authenticated']) || !empty($status['update']['busy']) ||
+            !empty($status['active'])) throw new RuntimeException('Übernahme wartet auf einen freien, authentifizierten ESP.');
+        return $status;
+    }
+
+    private function Dependent(int $id): bool
+    {
+        if (IPS_GetChildrenIDs($id)) return true;
+        foreach (IPS_GetLinkList() as $link) if (IPS_GetLink($link)['TargetID'] === $id) return true;
+        foreach (IPS_GetInstanceList() as $other) {
+            if ($other !== $id && in_array($id, IPS_GetReferenceList($other), true)) return true;
+        }
+        return false;
+    }
+
+    private function ImportPeer(int $id): void
+    {
+        $member = $this->Members()[$id] ?? null;
+        if (!$member || (!empty($member['pending']) && $this->GetBuffer('Incoming' . $id) !== '')) {
+            $raw = $this->GetBuffer('Incoming' . $id);
+            if ($raw === '') return;
+            $proof = hash('sha256', $raw);
+            if (!hash_equals($proof, ESPVOICE_FleetProof($id))) return;
+            $record = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+            if (!$this->HasConfirmedPairing() || !$this->RouteReady($this->InstanceID)) return;
+            if (!$this->Members()) $this->VerifiedDevice();
+            if (!$record['LinkToken'] || !$record['LinkDevice'] ||
+                in_array($record['LinkDevice'], array_column($this->FleetDevicesArray(), 'device'), true)) return;
+            $this->StoreMember($id, $record + ['proof' => $proof, 'pending' => true]);
+            $this->SetBuffer('Incoming' . $id, '');
+            $member = $this->Members()[$id];
+        }
+        if (!isset($member['proof']) || !hash_equals($member['proof'], ESPVOICE_FleetProof($id))) return;
+        if ($member['pending']) {
+            if ((int) $this->GetBuffer('NextImport' . $id) > time()) return;
+            $this->SetBuffer('NextImport' . $id, (string) (time() + 15));
+            $this->At($id, function () {
+                $status = $this->VerifiedDevice();
+                $this->UpdateLinkHook(true, true);
+                if (!$this->RouteReady($this->Key())) throw new RuntimeException('Webhook noch nicht bestätigt.');
+                $this->UpdateDeviceSummary($status);
+                $this->StoreMember($this->Key(), ['pending' => false]);
+            });
+            $this->ReloadForm();
+            return;
+        }
+        if (ESPVOICE_FleetRole($id) !== $this->InstanceID || !$this->RouteReady($id)) return;
+        if ((int) $this->GetBuffer('CheckReferences' . $id) > time()) return;
+        if ($this->Dependent($id)) {
+            $this->SetBuffer('CheckReferences' . $id, (string) (time() + 60));
+            return;
+        }
+        // Never remove the source if the persisted copy has changed in the meantime.
+        $copy = array_diff_key($member, ['pending'=>true, 'proof'=>true]);
+        if (!hash_equals($member['proof'], hash('sha256', json_encode($copy, JSON_THROW_ON_ERROR)))) return;
+        $this->At($id, fn() => $this->VerifiedDevice());
+        if (hash_equals($member['proof'], ESPVOICE_FleetProof($id)) && IPS_DeleteInstance($id)) {
+            $this->StoreMember($id, ['proof' => null]);
+            $this->SendDebug('Übernahme', 'ESP aus Instanz #' . $id . ' übernommen.', 0);
+        }
+    }
+
+    private function CoordinateFleet(): void
+    {
+        $ids = IPS_GetInstanceListByModuleID(self::MODULE);
+        $me = $this->InstanceID;
+        if (!$this->FleetRole()) {
+            $eligible = [];
+            $owner = 0;
+            foreach ($ids as $id) {
+                $role = $id === $me ? 0 : ESPVOICE_FleetRole($id);
+                if ($role === $id) { $owner = $id; break; }
+                if (!$role && ($id === $me ? $this->HasConfirmedPairing() : ESPVOICE_HasConfirmedPairing($id)))
+                    $eligible[] = $id;
+            }
+            if (!$eligible && !$owner) return;
+            $owner = $owner ?: min($eligible);
+            if ($owner !== $me) {
+                if ($this->FleetProof() !== '' && ESPVOICE_OfferDevice($owner, $me, json_encode($this->Original(), JSON_THROW_ON_ERROR))) {
+                    $this->WriteAttributeInteger('FleetOwner', $owner);
+                    $this->SetVisualizationType(0);
+                    $this->SetTimerInterval('MusicTile', 0);
+                }
+                return;
+            }
+            $this->WriteAttributeInteger('FleetOwner', $me);
+        }
+        if ($this->FleetRole() !== $me) return;
+        foreach ($ids as $id) {
+            if ($id === $me) continue;
+            try {
+                $this->ImportPeer($id);
+            } catch (Throwable $error) {
+                $this->SendDebug('Übernahme #' . $id, $error->getMessage(), 0);
+            }
+        }
+    }
+
+    private function Retired(): bool
+    {
+        return $this->FleetRole() && $this->FleetRole() !== $this->InstanceID;
+    }
+
+    private function ActiveKeys(): array
+    {
+        return [$this->InstanceID, ...array_keys(array_filter($this->Members(), fn($d) => empty($d['pending'])))];
+    }
+
+    public function RefreshMusicTile(): void
+    {
+        if ($this->Retired() || IPS_GetKernelRunlevel() !== KR_READY) return;
+        if (IPS_SemaphoreEnter('ESPVoiceFleetMigration', 150)) {
+            try {
+                $this->CoordinateFleet();
+            } catch (Throwable $e) {
+                $this->SendDebug('Übernahme', $e->getMessage(), 0);
+            } finally {
+                IPS_SemaphoreLeave('ESPVoiceFleetMigration');
+            }
+        }
+        if ($this->Retired()) return;
+        foreach ($this->ActiveKeys() as $key) {
+            try {
+                $this->At($key, fn() => $this->RefreshOne());
+            } catch (RuntimeException $error) {
+                $this->SendDebug('Gerätestatus #' . $key, $error->getMessage(), 0);
+            }
+        }
+    }
+
+    public function PollFirmwareStatus(): void
+    {
+        foreach ($this->ActiveKeys() as $id) $this->At($id, fn() => $this->PollOneFirmware());
+    }
+
+    public function PollPairingStatus(): void
+    {
+        foreach ($this->ActiveKeys() as $id) $this->At($id, fn() => $this->PollOnePairing());
+    }
+
+    public function UsesMusicCentre(int $centre): bool
+    {
+        if (!$this->Retired() && $centre > 0) foreach ($this->ActiveKeys() as $id)
+            if ($this->At($id, fn() => $this->SelectedCentre()) === $centre) return true;
+        return false;
+    }
+
+    public function ReceiveCentreTargets(int $centre, string $revision, string $json): void
+    {
+        if ($this->Retired()) return;
+        foreach ($this->ActiveKeys() as $id) $this->At($id, fn() => $this->SyncOne($centre, $revision, $json));
+    }
+
+    private function FleetDevicesArray(): array
+    {
+        $rows = [];
+        foreach ($this->ActiveKeys() as $id) {
+            $rows[] = $this->At($id, fn() => [
+                'key' => $id, 'paired' => $this->HasConfirmedPairing(), 'device' => $this->SetupDeviceIdentifier() ?: $this->DReadPropertyString('DeviceID'),
+                'ip' => $this->DReadPropertyString('Address'), 'name' => $this->DeviceTileName(),
+                'summary' => $this->DGetBuffer('DeviceSummaryCaption'),
+                'activity' => $this->DGetBuffer('Activity'), 'output' => $this->DGetBuffer('Output')
+            ]);
+        }
+        return $rows;
+    }
+
+    public function FleetDevices(): string
+    {
+        return json_encode($this->Retired() ? [] : $this->FleetDevicesArray(), JSON_THROW_ON_ERROR);
+    }
+
+    public function SelectDevice(int $key): void
+    {
+        if (!in_array($key, $this->ActiveKeys(), true)) return;
+        $this->SetBuffer('Editing', (string) $key);
+        $this->ReloadForm();
+    }
+
+    public function DeviceFormAction(int $key, string $method, string $args): string
+    {
+        if (!in_array($method, ['PairDevice','ConfirmPreparedSetup','CopyDeviceSettings','ShowDeviceSpeechVolume',
+            'RefreshDeviceSettingsDialog','SaveDeviceSettings','SaveAndCheckAccess','FindSpeechPlayers','ApplySpeechPlayers',
+            'CheckFirmware','InstallFirmware','SaveTestFirmwareAddress','SetAutoFirmware','ChangeDiagnostics'], true) ||
+            !in_array($key, $this->ActiveKeys(), true)) throw new RuntimeException('Unbekannte Geräteaktion.');
+        $values = json_decode($args, true, 10, JSON_THROW_ON_ERROR);
+        return (string) $this->At($key, fn() => $this->$method(...$values));
+    }
+
+    public function ConfigureMember(int $key, string $address, string $password, int $centre): string
+    {
+        if ($key === $this->InstanceID || !in_array($key, $this->ActiveKeys(), true)) return 'Ungültige Auswahl.';
+        if (!preg_match('~\A(?:http://)?([0-9.]+)(?::80)?/?\z~i', trim($address), $m) ||
+            !filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) return 'Bitte die lokale IPv4-Adresse prüfen.';
+        return $this->At($key, function () use ($key, $m, $password, $centre) {
+            $changes = ['Address' => 'http://' . $m[1], 'MusicCentreID' => $centre];
+            if ($password !== '') $changes['WebPassword'] = $password;
+            $previous = array_intersect_key($this->Members()[$key], $changes);
+            if (!$this->HasConfirmedPairing()) {
+                $this->StoreMember($key, $changes);
+                return $this->PairDevice();
+            }
+            $this->StoreMember($key, $changes);
+            try {
+                $this->PairedStatus();
+            } catch (RuntimeException $error) {
+                $this->StoreMember($key, $previous);
+                return $error->getMessage();
+            }
+            $this->ReloadForm();
+            return 'Verbindung geprüft und gespeichert.';
+        });
+    }
+
+    public function GetConfigurationForm(): string
+    {
+        if ($this->Retired()) return json_encode(['actions' => [['type' => 'Label',
+            'caption' => 'Übernommen in Instanz #' . $this->FleetRole() . '.']]], JSON_THROW_ON_ERROR);
+        $key = $this->Editing();
+        $form = json_decode($this->At($key, fn() => $this->OneForm()), true, 24, JSON_THROW_ON_ERROR);
+        $items = [];
+        foreach ($this->FleetDevicesArray() as $row) {
+            $items[] = ['type' => 'Button', 'caption' => ($row['key'] === $key ? '✓ ' : '') .
+                $row['name'] . ' · ' . $row['ip'], 'onClick' => 'ESPVOICE_SelectDevice($id, ' . $row['key'] . ');'];
+        }
+        if ($this->FleetRole() === $this->InstanceID) {
+            $add = [['type'=>'Button','caption'=>'Weitere ESPs suchen','onClick'=>'echo ESPVOICE_FindDevices($id);']];
+            $options = [];
+            foreach (json_decode($this->GetBuffer('SearchResults'), true) ?: [] as $mac => $result)
+                $options[] = ['value'=>(string) $mac, 'caption'=>$result['name'] . ' · ' . $result['ip']];
+            if ($options) {
+                $add[] = ['type'=>'Select','name'=>'NewSpeaker','caption'=>'Gefundener ESP','options'=>$options,'value'=>$options[0]['value']];
+                $add[] = ['type'=>'PasswordTextBox','name'=>'NewPassword','caption'=>'Web-Passwort (optional)'];
+                $add[] = ['type'=>'Button','caption'=>'ESP hinzufügen','onClick'=>'echo ESPVOICE_AddDevice($id, (string) $NewSpeaker, $NewPassword);'];
+            }
+            $items[] = ['type'=>'ExpansionPanel','caption'=>'ESP hinzufügen','items'=>$add];
+        }
+        array_walk_recursive($form['actions'], static function (&$v, $k) use ($key) {
+            if (!in_array($k, ['onChange','onClick'], true) || !is_string($v)) return;
+            if (preg_match('/^(echo )?ESPVOICE_(\w+)\(\$id(?:,\s*(.*))?\);$/s', $v, $m) && $m[2] !== 'DownloadLmsPcmPlugin') {
+                $v = $m[1] . 'ESPVOICE_DeviceFormAction($id, ' . $key . ', "' . $m[2] . '", json_encode([' . ($m[3] ?? '') . ']));';
+            }
+        });
+        if ($key !== $this->InstanceID) {
+            $device = $this->Members()[$key];
+            $form['elements'] = [];
+            $items[] = ['type' => 'ExpansionPanel', 'caption' => 'Verbindung und Musikzentrale', 'items' => [
+                ['type'=>'ValidationTextBox','name'=>'MemberIP','caption'=>'Adresse','value'=>$device['Address']],
+                ['type'=>'PasswordTextBox','name'=>'MemberPassword','caption'=>'Neues Web-Passwort (leer behält das bisherige)'],
+                ['type'=>'Select','name'=>'MemberCentre','caption'=>'Musikzentrale (optional)','value'=>$device['MusicCentreID'],
+                    'options'=>$this->At($key, fn() => $this->CentreOptions())],
+                ['type'=>'Button','caption'=>'Verbindung speichern','onClick'=>'echo ESPVOICE_ConfigureMember($id, ' .
+                    $key . ', $MemberIP, $MemberPassword, (int) $MemberCentre);']
+            ]];
+        } else {
+            array_unshift($form['elements'], ['type'=>'Label','caption'=>'Verbindung · ' . $this->DeviceTileName()]);
+        }
+        array_unshift($form['actions'], ...$items);
+        return json_encode($form, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    protected function ProcessHookData()
+    {
+        foreach (['REQUEST_URI','HOOK','SCRIPT_NAME'] as $field) {
+            $path = parse_url((string) ($_SERVER[$field] ?? ''), PHP_URL_PATH);
+            if (preg_match('~^/hook/esp-voice-([0-9]+)$~D', (string) $path, $matches)) {
+                $id = (int) $matches[1];
+                if (in_array($id, $this->Keys(), true)) {
+                    $this->At($id, fn() => $this->ProcessDeviceHook());
+                    return;
+                }
+                break;
+            }
+        }
+        http_response_code(403);
+    }
+
+
+    public function FindDevices(): string
+    {
+        try {
+            $found = (new ESPVoiceSearch())->Discover();
+            foreach (IPS_GetInstanceListByModuleID(self::MODULE) as $id) {
+                $rows = $id === $this->InstanceID ? $this->FleetDevicesArray() : json_decode(ESPVOICE_FleetDevices($id), true);
+                foreach ($rows as $row) unset($found[$row['device']]);
+            }
+            $this->SetBuffer('SearchResults', json_encode($found, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
+            $this->ReloadForm();
+            return $found ? 'Neue ESPs gefunden · ' . count($found) : 'Keine neuen ESPs gefunden.';
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+    }
+
+    public function AddDevice(string $mac, string $password): string
+    {
+        if ($this->FleetRole() !== $this->InstanceID || !IPS_SemaphoreEnter('ESPVoiceFleetMigration', 1000))
+            return 'Bitte kurz warten und erneut versuchen.';
+        try {
+            $found = json_decode($this->GetBuffer('SearchResults'), true);
+            if (!isset($found[$mac]) || in_array($mac, array_column($this->FleetDevicesArray(), 'device'), true))
+                return 'Bitte erneut suchen.';
+            $item = $found[$mac];
+            do { $id = random_int(100000, 99999999); } while (isset($this->Members()[$id]));
+            $this->StoreMember($id, [
+                'name'=>$item['name'], 'Address'=>'http://' . $item['ip'], 'DeviceID'=>$mac, 'WebPassword'=>$password,
+                'SymconAddress'=>'', 'MusicCentreID'=>-1, 'ApproveFirstSetup'=>true,
+                'SetupSourceDevice'=>$item['setupSource'] ?? '', 'DiscoveryRequiresPairing'=>true,
+                'LinkSeen'=>0, 'LinkDevice'=>'', 'LinkToken'=>'', 'SetupDiscoverySeen'=>false, 'SetupDiscoverySource'=>''
+            ]);
+            unset($found[$mac]);
+            $this->SetBuffer('SearchResults', json_encode($found, JSON_THROW_ON_ERROR));
+            $this->SetBuffer('Editing', (string) $id);
+        } finally {
+            IPS_SemaphoreLeave('ESPVoiceFleetMigration');
+        }
+        $result = $this->At($id, fn() => $this->PairDevice());
+        $this->ReloadForm();
+        return $result;
     }
 }

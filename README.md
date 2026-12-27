@@ -28,7 +28,13 @@ Für die direkte Übernahme muss der bisherige ESP eingeschaltet und im Heimnetz
 
 In **Kern-Instanzen → Modules** beim Repository `https://github.com/mb-stern/ESP-Sprachassistent.git` den Zweig `development` wählen. In Symcon erscheint die Bibliothek als **ESP-Sprachassistent**. Mit **Auf Aktualisierung prüfen** die verfügbare Modulversion anzeigen.
 
-Nach der WLAN-Einrichtung die ESP-Discovery unter **Discovery-Instanzen** öffnen und die Geräteinstanz anlegen. Symcon startet die Kopplung nach dem Anlegen oder nach dem Übernehmen einer manuell eingetragenen ESP-Adresse. Symcon ermittelt seine lokale Adresse, richtet den Webhook ein und zeigt den Kopplungsstatus in der Instanz. Ist am ESP ein Web-Passwort gesetzt, dieses in der Instanz eintragen und übernehmen.
+### Eine Instanz für alle ESPs
+
+Bei einer bestehenden Installation übernimmt die gekoppelte Instanz mit der kleinsten Objekt-ID die weiteren ESPs automatisch. Diese Instanz behält ihren Namen und ihre ID. Vor dem Update empfiehlt sich ein Symcon-Backup. Alte Objekt-IDs in eigenen Skripten oder externen Anwendungen können nicht automatisch erkannt oder umgeschrieben werden.
+
+Jeder ESP behält seine Einstellungen, seine Zugangsdaten und seinen Webhook. Erst nach Prüfung der Gerätekennung, der authentifizierten Verbindung, der übernommenen Daten und des Webhooks wird die alte Instanz entfernt. Bei nicht erreichbaren Geräten wird die Prüfung wiederholt. Instanzen mit Kindern, Links oder registrierten Referenzen bleiben nach der Übernahme als inaktive Objekte erhalten.
+
+Für eine neue Installation nach der WLAN-Einrichtung den ersten ESP über **Discovery-Instanzen** anlegen. Weitere Lautsprecher lassen sich in der gemeinsamen Instanz über **ESP hinzufügen → Weitere ESPs suchen** direkt koppeln. Symcon startet die Kopplung nach dem Anlegen oder nach dem Übernehmen einer manuell eingetragenen ESP-Adresse. Symcon ermittelt seine lokale Adresse, richtet den Webhook ein und zeigt den Kopplungsstatus in der Instanz. Ist am ESP ein Web-Passwort gesetzt, dieses in der Instanz eintragen und übernehmen.
 
 ### OpenAI und Haussteuerung
 
@@ -63,7 +69,7 @@ Ist Version 0.1.2 bereits auf dem LMS-Server aktiv, kannst du sie weiterverwende
 
 Die [Musikzentrale](https://github.com/mb-stern/Musikzentrale/tree/development) ist ein eigenes Symcon-Modul mit einer gemeinsamen Musikkachel. Dort richtest du Musikquellen wie LMS, Plex und Webradio sowie die Wiedergabegeräte ein. Die Kachel funktioniert auch ohne ESP und ohne OpenAI.
 
-In jeder ESP-Instanz legst du unter **Musikzentrale (optional)** fest, ob der Sprachassistent Musikbefehle an die Zentrale weitergibt.
+Für jeden ausgewählten ESP legst du unter **Musikzentrale (optional)** fest, ob der Sprachassistent Musikbefehle an die Zentrale weitergibt.
 
 | Auswahl | Wirkung |
 | --- | --- |
@@ -79,7 +85,7 @@ Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstat
 
 Unter **Nextcloud-Diagnose** lässt sich ab Firmware 0.50.102 pro ESP das **Weckworttraining** aktivieren. Bei aktivem Diagnose-Upload lädt das Gerät bestätigte und abgewiesene Weckwortprüfungen als WAV mit der Entscheidung von OpenAI hoch. Die Aufnahmen können auch Hintergrundgespräche enthalten. Die Schalter werden sofort gespeichert. «Freigabeadresse speichern» gilt nur für die Adresse. Das Training ist standardmässig aus. Die von OpenAI verstandenen Worte werden beim Weckworttraining automatisch mitgesendet.
 
-Jeder gekoppelte ESP stellt automatisch eine eigene Gerätekachel bereit. In der **Gerätekonfiguration** werden Änderungen direkt übernommen. **Firmware-Update** prüft und installiert reguläre Updates und Testversionen und zeigt den Fortschritt. Verbindungsstatus und Weckwortprüfungen aktualisieren sich automatisch. Als Symcon-Administrator kannst du in der Kachel auch neue Zugangsdaten und optionale Nextcloud-Freigaben eintragen. Zum Bearbeiten werden leere Felder angezeigt.
+In der gemeinsamen Kachel wählst du oben den ESP aus. Die Übersicht zeigt Firmware, Status und Sprachausgabe. Die **Gerätekonfiguration** gilt zunächst für diesen ESP. Als Administrator kannst du geänderte Werte wie Stimme, Standort, Gesprächsnachlauf, Empfindlichkeit und Lautstärke für alle übernehmen. Name, Raum, Ausgabeziel, Stummschaltung und Mikrofonverstärkung bleiben individuell. Die Kachel meldet das Ergebnis pro Gerät. Zugangsdaten, Diagnose, Weckworttraining und Firmware-Updates stellst du jeweils am ausgewählten Gerät ein. **Firmware-Update** prüft und installiert reguläre Updates und Testversionen und zeigt den Fortschritt. Verbindungsstatus und Weckwortprüfungen aktualisieren sich automatisch. Als Symcon-Administrator kannst du in der Kachel auch neue Zugangsdaten und optionale Nextcloud-Freigaben eintragen. Zum Bearbeiten werden leere Felder angezeigt.
 
 Die Repository-Umbenennung ändert bestehende Firmware nicht. Beta 0.50.96 verwendet für reguläre Updates weiterhin den bisherigen Pfad unter Musik-und-Sprache. Der Nextcloud-Testkanal ist davon unabhängig.
 
