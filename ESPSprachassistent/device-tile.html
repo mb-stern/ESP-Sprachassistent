@@ -23,7 +23,7 @@
             padding: 2.65rem .65rem .65rem;
             background-color: var(--tile-surface);
         }
-        main { padding: 1rem; max-width: 52rem; margin: auto; }
+        main { padding: 1rem; max-width: 88rem; margin: auto; }
         h1 { margin: 0 0 .45rem; font-size: 1.15rem; overflow-wrap: anywhere; }
         h2 { margin: 0 0 .65rem; font-size: 1rem; }
         header p { margin: .35rem 0; }
@@ -57,60 +57,51 @@
         }
         [hidden] { display: none !important; }
         .words { flex: 1; min-width: 7rem; overflow-wrap: anywhere; }
-        #notice { border-inline-start: .2rem solid var(--tile-accent); padding-inline-start: .5rem; }
-        #devices {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.5rem;margin-bottom:1rem}
-        #devices button {text-align:left;padding:.6rem;white-space:normal;overflow-wrap:anywhere;background:transparent;color:inherit;border:1px solid var(--tile-border)}
-        #devices button[aria-pressed=true] {border-color:var(--tile-accent);background:color-mix(in srgb,var(--tile-accent) 12%,transparent)}
-        #devices small {display:block;margin-top:.25rem}
-        #batch-result {white-space:pre-line}
+        #speakers {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:.75rem;align-items:start}
+        article {min-width:0;border:1px solid var(--tile-border);padding:.75rem;border-radius:.6rem}
+        article details,article section {margin-top:.55rem;padding:.6rem}
+        article header small {color:var(--tile-accent)}
+        #common {margin:0 0 .85rem}
+        #shared-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:0 1rem}
+        #shared-fields details {padding:.6rem;margin-top:.5rem}
+        #shared-fields label {overflow-wrap:anywhere}
+        .exception {display:flex;align-items:center;gap:.3rem;margin:.4rem 0}
+        .rule-status {display:block;font-weight:400;font-size:.88rem;margin:.25rem 0}
     </style>
 </head>
 <body>
 <main>
-    <nav id="devices" aria-label="ESP auswählen"></nav>
-    <p id="batch-result" role="status" hidden></p>
+    <details id="common" hidden>
+        <summary>Gemeinsame Einstellungen</summary>
+        <p>Gemeinsame Werte gelten auch für neue ESPs. Für einzelne Geräte kannst du pro Einstellung eine Ausnahme machen.</p>
+        <form id="shared-form">
+            <div id="shared-fields"></div>
+            <div class="actions"><button id="shared-submit" disabled>Gemeinsame Einstellungen speichern</button>
+                <button id="discard" type="button">Verwerfen</button></div>
+            <p id="shared-feedback" role="status"></p>
+        </form>
+    </details>
+    <div id="speakers"></div>
+    <template id="device-template">
+    <article>
     <header>
         <h1 id="device-name">[[ESP_DEVICE_NAME]]</h1>
         <p id="summary" role="status">ESP-Status wird geladen …</p>
-        <p id="activity"></p>
+        <p id="activity"></p><small id="sync"></small>
         <p id="notice" role="status" hidden></p>
     </header>
     <div id="device-panel" hidden>
     <details>
         <summary>Gerätekonfiguration</summary>
-        <form id="settings-copy" hidden>
-            <label class="field">Einstellungen von ESP übernehmen <select id="settings-source" required>
-                <option value="">Bitte wählen</option>
-            </select></label>
-            <button id="settings-copy-submit" type="submit">Einstellungen übernehmen</button>
-            <p id="settings-copy-feedback" class="feedback" role="status"></p>
-        </form>
         <p id="settings-empty">Warte auf den Abgleich mit dem ESP.</p>
         <form id="settings-form" hidden>
             <div id="settings"></div>
-            <label id="shared-label" hidden><input id="shared" type="checkbox"> Geänderte Einstellungen für alle ESPs übernehmen</label>
-            <small id="shared-info" hidden>Name, Raum, Audioausgabe, Stummschaltung und Mikrofonverstärkung bleiben individuell.</small>
             <div class="actions">
                 <button id="settings-save" type="submit" disabled>Übernehmen</button>
                 <button id="settings-cancel" type="button" disabled>Abbrechen</button>
             </div>
             <p id="settings-feedback" class="feedback" role="status" hidden></p>
         </form>
-    </details>
-    <details id="access-panel" hidden>
-        <summary>OpenAI und MCP</summary>
-        <p id="openai-status"></p>
-        <p id="mcp-status"></p>
-        <form id="access-form">
-            <div id="access-inputs" hidden>
-                <label class="field">Neuer OpenAI-Schlüssel <input id="new-openai" type="password" autocomplete="new-password" maxlength="512"></label>
-                <label class="field">Neue MCP-Adresse <input id="new-mcp-address" type="text" inputmode="url" maxlength="512"></label>
-                <label class="field">Neuer MCP-Token <input id="new-mcp-token" type="password" autocomplete="new-password" maxlength="512"></label>
-                <p>Leere Felder behalten die gespeicherten Werte.</p>
-            </div>
-            <button id="access-submit" type="submit">Verbindungen prüfen</button>
-        </form>
-        <p id="access-feedback" class="feedback" role="status"></p>
     </details>
     <details id="update-panel" hidden>
         <summary>Firmware-Update</summary>
@@ -143,104 +134,25 @@
         <p id="firmware-blocked" class="feedback" hidden></p>
         <p id="update-feedback" class="feedback" role="status"></p>
     </details>
-    <details id="diagnostics-panel" hidden>
-        <summary>Nextcloud-Diagnose</summary>
-        <p id="diagnostics-status"></p>
-        <div id="diagnostics-controls" hidden>
-            <form id="diagnostics-link">
-                <label class="field">Nextcloud-Diagnoselink (optional) <input id="diagnostics-address" type="password" inputmode="url" autocomplete="off" maxlength="1024" required></label>
-                <div class="actions">
-                    <button type="submit">Diagnoselink speichern</button>
-                    <button id="diagnostics-link-clear" type="button" hidden>Diagnoselink entfernen</button>
-                </div>
-            </form>
-            <label class="field">Diagnose-Upload aktivieren <span><input id="diagnostics-enabled" type="checkbox"></span></label>
-            <div id="training-option" hidden>
-                <label class="field">Weckworttraining <span><input id="diagnostics-training" type="checkbox"></span></label>
-                <small>Bei bestätigten und abgewiesenen Prüfungen lädt der ESP den kurzen Audioausschnitt und die von OpenAI verstandenen Worte nach Nextcloud hoch. Der Ausschnitt kann auch Hintergrundgespräche enthalten (bis zu 2,28 Sekunden).</small>
-            </div>
-        </div>
-        <p id="diagnostics-feedback" class="feedback" role="status"></p>
-    </details>
-    <section aria-labelledby="history-title">
-        <h2 id="history-title">Letzte Weckwortprüfungen</h2>
+    <details id="recent" hidden>
+        <summary>Letzte Weckwortprüfungen</summary>
         <p id="empty">Keine Prüfungen vorhanden.</p>
         <ul id="history"></ul>
-    </section>
+    </details>
     </div>
+    </article>
+    </template>
 </main>
 <script>
 'use strict';
-const el = id => document.getElementById(id);
+const devices = [[ESP_FLEET]];
 const pending = new Map();
 const session = Math.random().toString(36).slice(2);
 let sequence = 0;
-let busy = false;
-let requestQueue = Promise.resolve();
-let lastFirmware = '';
-let settingsSignature = '';
-let historySignature = '';
-let settingsControls = new Map();
-const settingsDraft = new Map();
-let savingSettings = false;
-let sourcesSignature = '';
-let deviceState;
-let requestedFirmware = null;
-let managing = false;
-let nextRefresh = 0;
-
-let devices = [[ESP_FLEET]];
-let selected = devices[0].key;
-const watches = new Map();
-function renderDevices(rows) {
-    devices = rows;
-    const nav = el('devices');
-    const signature = JSON.stringify([selected,rows]);
-    if (nav.dataset.signature === signature) return;
-    nav.dataset.signature = signature;
-    nav.replaceChildren(...rows.map(row => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.setAttribute('aria-pressed', String(selected === row.key));
-        const name = document.createElement('strong');
-        name.textContent = row.name;
-        b.append(name);
-        for (const line of [row.summary, [row.activity,row.output].filter(Boolean).join(' · ')]) {
-            if (!line) continue;
-            const info = document.createElement('small');
-            info.textContent = line;
-            b.append(info);
-        }
-        b.onclick = () => switchDevice(row);
-        return b;
-    }));
-}
-function switchDevice(row) {
-    if (row.key === selected || managing || savingSettings) return;
-    if ((settingsDraft.size ||
-        ['new-openai','new-mcp-token','new-mcp-address','test-address','diagnostics-address'].some(id => el(id)?.value)) &&
-        !window.confirm('Ungespeicherte Eingaben verwerfen?')) return;
-    if (requestedFirmware) watches.set(selected, requestedFirmware);
-    else watches.delete(selected);
-    selected = row.key;
-    requestedFirmware = watches.get(selected) || null;
-    deviceState = null;
-    lastFirmware = settingsSignature = historySignature = sourcesSignature = '';
-    settingsDraft.clear();
-    settingsControls.clear();
-    document.querySelectorAll('form').forEach(f => f.reset());
-    document.querySelectorAll('.feedback,#notice,#batch-result').forEach(f => {f.textContent = '';f.hidden = true;});
-    el('settings-source').replaceChildren();
-    el('history').replaceChildren();
-    el('device-panel').hidden = true;
-    el('device-name').textContent = row.name;
-    el('summary').textContent = 'ESP-Status wird geladen …';
-    el('activity').textContent = '';
-    renderDevices(devices);
-    nextRefresh = 0;
-    void run('state', {}, el('notice'), true);
-}
-renderDevices(devices);
+const byId = id => document.getElementById(id);
+const panels = new Map();
+const sharedDraft = new Map();
+let snapshot, commonSignature = '', saving = false;
 
 function handleMessage(message) {
     if (typeof message === 'string') {
@@ -248,22 +160,129 @@ function handleMessage(message) {
     }
     const entry = message && pending.get(message.request_id);
     if (!entry) return;
-    if (message.devices) renderDevices(message.devices);
     pending.delete(message.request_id);
     clearTimeout(entry.timeout);
+    if (message.devices) mount(message.devices);
     if (message.error) entry.reject(new Error(message.error));
     else entry.resolve(message.result);
 }
 
-function run(action, data = {}, feedback = el('notice'), force = false) {
-    if (!force && busy && action === 'state') return Promise.resolve();
-    busy = true;
-    const key = selected;
-    const next = requestQueue.then(() => request(action, data, feedback, key));
-    requestQueue = next;
-    return next.finally(() => { if (requestQueue === next) busy = false; });
+function renderShared(state) {
+    if (!state.admin) return;
+    snapshot = state;
+    const fields = state.common_fields || {};
+    const rules = state.rules || {};
+    const signature = JSON.stringify([Object.keys(fields),rules,devices.map(d=>[d.key,d.name])]);
+    if (sharedDraft.size || saving || commonSignature === signature) return;
+    commonSignature = signature;
+    byId('common').hidden = !Object.keys(fields).length;
+    const container = byId('shared-fields');
+    container.replaceChildren();
+    for (const [key, field] of Object.entries(fields)) {
+        const rule = rules[key];
+        const group = document.createElement('details');
+        const heading = document.createElement('summary');
+        const caption = ({speech_volume:'Sprachlautstärke am ESP',sonos_speech_volume:'Sprachlautstärke externe Geräte'})[key] || field.caption;
+        heading.textContent = caption;
+        const status = document.createElement('span');
+        status.className = 'rule-status';
+        heading.append(status);
+        group.append(heading);
+        function checkbox(text, checked) {
+            const label = document.createElement('label');
+            label.className = 'exception';
+            const control = document.createElement('input');
+            control.type = 'checkbox';
+            control.checked = checked;
+            label.append(control,text);
+            group.append(label);
+            return control;
+        }
+        const use = checkbox('Gemeinsam verwenden', !!rule);
+        const row = document.createElement('label');
+        row.className = 'field';
+        row.textContent = 'Wert';
+        const choices = field.options || [];
+        const input = document.createElement(choices.length ? 'select' : 'input');
+        const value = rule?.value ?? field.value;
+        if (choices.length) {
+            for (const opt of choices) input.append(new Option(opt.caption));
+            input.selectedIndex = choices.findIndex(opt=>opt.value===value);
+        } else if (field.type === 'CheckBox') {
+            input.type='checkbox';input.checked=value;
+        } else {
+            if (field.type==='NumberSpinner') {
+                input.type='number';input.min=field.minimum;input.max=field.maximum;input.required=true;
+            }
+            input.value=value;
+        }
+        const span=document.createElement('span');
+        span.append(input,field.suffix || '');
+        row.append(span);
+        group.append(row);
+        const title=document.createElement('small');
+        title.textContent='Individuell einstellen für';
+        group.append(title);
+        const exceptions=devices.map(d=>[d,checkbox(d.name,rule?.except.includes(d.key) || false)]);
+        function update(changed) {
+            const current = choices.length ? choices[input.selectedIndex]?.value :
+                input.type==='checkbox' ? input.checked : input.type==='number' ? input.valueAsNumber : input.value;
+            const except = exceptions.filter(([,box])=>box.checked).map(([d])=>d);
+            const shown = choices.length ? choices[input.selectedIndex]?.caption : input.type==='checkbox' ?
+                (current?'Ein':'Aus') : String(current)+(field.suffix || '');
+            input.disabled=!use.checked;
+            for (const [,box] of exceptions) box.disabled=!use.checked;
+            status.textContent=use.checked ? shown+(except.length?' · ausser '+except.map(d=>d.name).join(', '):' · alle ESPs') : 'Individuell';
+            if (changed) {
+                sharedDraft.set(key,{enabled:use.checked,value:current,except:except.map(d=>d.key)});
+                byId('shared-submit').disabled=false;
+                byId('shared-feedback').textContent='';
+            }
+        }
+        group.dataset.setting=key;
+        group.addEventListener('input',()=>update(true));
+        group.addEventListener('change',()=>update(true));
+        update(false);
+        container.append(group);
+    }
 }
-
+byId('discard').onclick=()=>{
+    sharedDraft.clear();commonSignature='';
+    byId('shared-submit').disabled=true;
+    renderShared(snapshot);
+};
+byId('shared-form').onsubmit=async event=>{
+    event.preventDefault();
+    if (!sharedDraft.size || saving) return;
+    saving=true;
+    byId('shared-fields').inert=true;
+    byId('shared-submit').disabled=true;
+    try {
+        const reply=await send('shared',{changes:Object.fromEntries(sharedDraft)},devices[0].key);
+        sharedDraft.clear();
+        byId('shared-feedback').textContent='Gespeichert. Die ESPs gleichen die Werte automatisch ab.';
+        snapshot.rules=reply.rules;
+        for (const p of panels.values()) p.refresh(true);
+    } catch (e) {
+        byId('shared-feedback').textContent=e.message;
+    } finally {
+        saving=false;
+        byId('shared-fields').inert=false;
+        byId('shared-submit').disabled=!sharedDraft.size;
+        commonSignature='';
+        renderShared(snapshot);
+    }
+};
+function mount(rows) {
+    if (rows !== devices) devices.splice(0,devices.length,...rows);
+    for (const d of devices) {
+        if (panels.has(d.key)) continue;
+        const node=byId('device-template').content.firstElementChild.cloneNode(true);
+        for (const part of node.querySelectorAll('[id]')) part.id='esp'+d.key+'-'+part.id;
+        byId('speakers').append(node);
+        panels.set(d.key,devicePanel(d,node));
+    }
+}
 async function send(action, data, key) {
     const id = session + '-' + ++sequence;
     return new Promise((resolve, reject) => {
@@ -282,17 +301,45 @@ async function send(action, data, key) {
         });
 }
 
+function devicePanel(device,node) {
+const selected=device.key;
+const el=id=>node.querySelector('#esp'+selected+'-'+id);
+el('device-name').textContent=device.name;
+el('summary').textContent=device.summary || 'Status wird geladen …';
+let busy = false;
+let requestQueue = Promise.resolve();
+let lastFirmware = '';
+let settingsSignature = '';
+let historySignature = '';
+let settingsControls = new Map();
+const settingsDraft = new Map();
+let savingSettings = false;
+let deviceState;
+let requestedFirmware = null;
+let managing = false;
+let nextRefresh = 0;
+
+function run(action, data = {}, feedback = el('notice'), force = false) {
+    if (!force && busy && action === 'state') return Promise.resolve();
+    busy = true;
+    const key = selected;
+    const next = requestQueue.then(() => request(action, data, feedback, key));
+    requestQueue = next;
+    return next.finally(() => { if (requestQueue === next) busy = false; });
+}
+
 async function request(action, data, feedback, key) {
     try {
         const state = await send(action, data, key);
         if (key !== selected) return null;
         deviceState = state;
         el('device-panel').hidden = false;
-        el('shared-label').hidden = el('shared-info').hidden = !state.admin || devices.length < 2;
+        renderShared(state);
+        el('sync').textContent=state.shared_status || '';
         if (state.firmware) lastFirmware = state.firmware;
-        if (state.name) document.title = el('device-name').textContent = state.name;
+        if (state.name) el('device-name').textContent = state.name;
         el('summary').textContent = state.summary;
-        el('activity').textContent = state.active ? 'Gespräch aktiv' : 'Bereit';
+        el('activity').textContent = (state.active ? 'Gespräch aktiv' : 'Bereit') + (devices.find(d => d.key === selected)?.output ? ' · ' + devices.find(d => d.key === selected).output : '');
         el('notice').hidden = true;
         if (action !== 'state') {
             feedback.textContent = state.message || '';
@@ -322,6 +369,7 @@ async function request(action, data, feedback, key) {
 
 function renderSettings(fields) {
     const rows = Object.entries(fields);
+    for (const key of settingsDraft.keys()) if (!Object.hasOwn(fields,key)) settingsDraft.delete(key);
     el('settings-empty').hidden = rows.length > 0;
     el('settings-form').hidden = rows.length === 0;
     el('settings-empty').textContent = 'Der ESP liefert keine Geräteeinstellungen.';
@@ -416,30 +464,9 @@ function resolveFirmwareInstall(update) {
 }
 
 function renderManagement(state) {
-    const {admin, access, update, diagnostics} = state;
+    const {admin, update} = state;
     const waitingForBoot = update?.boot_confirmed === false;
     const busy = managing || state.active || !!update?.busy || waitingForBoot;
-    const sources = admin ? (state.settings_sources || []) : [];
-    const source = el('settings-source');
-    const signature = JSON.stringify(sources);
-    if (signature !== sourcesSignature) {
-        sourcesSignature = signature;
-        const selected = source.value;
-        source.replaceChildren(new Option('Bitte wählen', ''), ...sources.map(item => new Option(item.caption, String(item.value))));
-        if (sources.some(item => String(item.value) === selected)) source.value = selected;
-    }
-    el('settings-copy').hidden = sources.length === 0;
-    source.disabled = busy;
-    el('settings-copy-submit').disabled = busy || !source.value;
-    el('access-panel').hidden = !access;
-    if (access) {
-        el('openai-status').textContent = access.status.OpenAIStatus;
-        el('mcp-status').textContent = access.status.McpStatus;
-        el('access-inputs').hidden = !admin;
-        el('access-submit').disabled = busy || access.running;
-        el('access-submit').textContent = (admin ? 'Speichern und ' : '') +
-            (access.openai_check ? 'Verbindungen prüfen' : 'MCP prüfen');
-    }
     el('update-panel').hidden = !update;
     if (update) {
         el('installed-firmware').textContent = 'Installiert · ' + (update.installed || 'unbekannt');
@@ -460,23 +487,10 @@ function renderManagement(state) {
         }
         if (update.test) {
             el('test-configured').textContent = update.test.configured ? 'Testlink hinterlegt' : 'Kein Testlink hinterlegt';
-            el('test-link').hidden = !admin;
+            el('test-link').hidden = !admin || state.central_test;
             el('test-link-clear').hidden = !update.test.configured;
             for (const control of el('test-link').elements) control.disabled = busy;
         }
-    }
-    el('diagnostics-panel').hidden = !diagnostics;
-    if (diagnostics) {
-        el('diagnostics-status').textContent = diagnostics.active ? 'Diagnose-Upload aktiv'
-            : diagnostics.configured ? 'Diagnosefreigabe hinterlegt · Upload aus' : 'Keine Diagnosefreigabe hinterlegt';
-        el('diagnostics-controls').hidden = !admin;
-        el('diagnostics-link-clear').hidden = !diagnostics.configured;
-        for (const control of el('diagnostics-link').elements) control.disabled = busy;
-        el('diagnostics-enabled').checked = diagnostics.enabled;
-        el('diagnostics-enabled').disabled = busy || !diagnostics.configured;
-        el('training-option').hidden = typeof diagnostics.wake_training !== 'boolean';
-        el('diagnostics-training').checked = diagnostics.wake_training === true;
-        el('diagnostics-training').disabled = busy || (!diagnostics.active && !diagnostics.wake_training);
     }
 }
 
@@ -497,17 +511,8 @@ async function manage(action, data, feedback) {
     }
 }
 
-el('settings-source').addEventListener('change', event => {
-    el('settings-copy-submit').disabled = !event.target.value;
-});
-el('settings-copy').addEventListener('submit', event => {
-    event.preventDefault();
-    const source = Number(el('settings-source').value);
-    if (Number.isInteger(source) && source > 0) void manage('copy_settings', {source}, 'settings-copy-feedback');
-});
 el('settings-cancel').addEventListener('click', () => {
     settingsDraft.clear();
-    el('shared').checked = false;
     el('settings-feedback').hidden = true;
     if (deviceState) renderSettings(deviceState.settings);
 });
@@ -516,12 +521,6 @@ el('settings-form').addEventListener('submit', async event => {
     if (savingSettings || managing || !deviceState) return;
     const changes = Object.fromEntries([...settingsDraft].filter(([key]) => Object.hasOwn(deviceState.settings, key)));
     if (Object.keys(changes).length === 0 || !event.currentTarget.reportValidity()) return;
-    const shared = el('shared').checked && deviceState.admin;
-    const common = Object.fromEntries(Object.entries(changes).filter(([key]) =>
-        ['location','timezone','voice','web_search','auto_memory','idle_seconds','enabled','coordinate','wake_tone','sensitivity','speech_volume','sonos_speech_volume','volume'].includes(key)));
-    const targets = shared && Object.keys(common).length ? devices.filter(d => d.key !== selected) : [];
-    if (targets.length && !window.confirm('Auch auf ' + targets.map(d => d.name).join(', ') + ' übernehmen?')) return;
-    el('batch-result').hidden = true;
     savingSettings = true;
     updateSettingsButtons();
     try {
@@ -529,31 +528,11 @@ el('settings-form').addEventListener('submit', async event => {
         if (state) {
             settingsDraft.clear();
             renderSettings(state.settings);
-            el('shared').checked = false;
-            const report = [];
-            for (const target of targets) {
-                try {
-                    await send('save', {changes:common}, target.key);
-                    report.push(target.name + ' · Gespeichert');
-                } catch (e) { report.push(target.name + ' · ' + e.message); }
-                el('batch-result').textContent = report.join('\n');
-                el('batch-result').hidden = false;
-            }
         }
     } finally {
         savingSettings = false;
         updateSettingsButtons();
     }
-});
-
-el('access-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const state = await manage('access', {
-        openai: el('new-openai').value.trim(),
-        endpoint: el('new-mcp-address').value.trim(),
-        token: el('new-mcp-token').value.trim()
-    }, 'access-feedback');
-    if (state) event.target.reset();
 });
 
 const firmware = (operation, data) => manage('firmware', {operation, ...data}, 'update-feedback');
@@ -578,17 +557,8 @@ el('test-link').addEventListener('submit', async event => {
 });
 el('test-link-clear').addEventListener('click', () => firmware('address', {test:true, url:''}));
 
-const diagnostics = (operation, data) => manage('diagnostics', {operation, ...data}, 'diagnostics-feedback');
-el('diagnostics-link').addEventListener('submit', async event => {
-    event.preventDefault();
-    const state = await diagnostics('address', {url:el('diagnostics-address').value.trim()});
-    if (state) event.target.reset();
-});
-el('diagnostics-link-clear').addEventListener('click', () => diagnostics('address', {url:''}));
-el('diagnostics-enabled').addEventListener('change', event => diagnostics('enabled', {enabled:event.target.checked}));
-el('diagnostics-training').addEventListener('change', event => diagnostics('wake_training', {enabled:event.target.checked}));
-
 function renderHistory(history, available) {
+    el('recent').hidden = !available || !history?.length;
     if (!available) {
         el('empty').textContent = 'Weckwortverlauf zurzeit nicht abrufbar.';
         el('empty').hidden = false;
@@ -623,6 +593,9 @@ document.addEventListener('visibilitychange', () => refresh(true));
 window.addEventListener('focus', () => refresh(true));
 setInterval(refresh, 2000);
 refresh();
+return {refresh};
+}
+mount(devices);
 </script>
 </body>
 </html>

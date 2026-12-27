@@ -85,7 +85,23 @@ Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstat
 
 Unter **Nextcloud-Diagnose** lässt sich ab Firmware 0.50.102 pro ESP das **Weckworttraining** aktivieren. Bei aktivem Diagnose-Upload lädt das Gerät bestätigte und abgewiesene Weckwortprüfungen als WAV mit der Entscheidung von OpenAI hoch. Die Aufnahmen können auch Hintergrundgespräche enthalten. Die Schalter werden sofort gespeichert. «Freigabeadresse speichern» gilt nur für die Adresse. Das Training ist standardmässig aus. Die von OpenAI verstandenen Worte werden beim Weckworttraining automatisch mitgesendet.
 
-In der gemeinsamen Kachel wählst du oben den ESP aus. Die Übersicht zeigt Firmware, Status und Sprachausgabe. Die **Gerätekonfiguration** gilt zunächst für diesen ESP. Als Administrator kannst du geänderte Werte wie Stimme, Standort, Gesprächsnachlauf, Empfindlichkeit und Lautstärke für alle übernehmen. Name, Raum, Ausgabeziel, Stummschaltung und Mikrofonverstärkung bleiben individuell. Die Kachel meldet das Ergebnis pro Gerät. Zugangsdaten, Diagnose, Weckworttraining und Firmware-Updates stellst du jeweils am ausgewählten Gerät ein. **Firmware-Update** prüft und installiert reguläre Updates und Testversionen und zeigt den Fortschritt. Verbindungsstatus und Weckwortprüfungen aktualisieren sich automatisch. Als Symcon-Administrator kannst du in der Kachel auch neue Zugangsdaten und optionale Nextcloud-Freigaben eintragen. Zum Bearbeiten werden leere Felder angezeigt.
+Die Kachel zeigt alle ESPs gleichzeitig. Auf schmalen Bildschirmen stehen die Geräte untereinander. Bei jedem ESP findest du die individuellen Einstellungen, die Firmware-Updates und bei vorhandenen Einträgen den Weckwortverlauf. OpenAI und MCP sowie die Nextcloud-Diagnose richtest du in der Instanzkonfiguration ein.
+
+### Gemeinsame Einstellungen und Ausnahmen
+
+Nach dem Update bleiben deine bisherigen Gerätewerte erhalten. Öffne **Gemeinsame Einstellungen** in der Instanz oder als Administrator in der Kachel. Wähle beispielsweise **Stimme**, aktiviere die gemeinsame Verwendung und lege den Wert fest. Unter **Individuell einstellen für** kannst du einzelne ESPs ausnehmen. Für eine Ausnahme bleibt der bisherige Gerätewert aktiv und lässt sich im Gerätebereich ändern.
+
+Symcon speichert jede gemeinsame Vorgabe dauerhaft. Sie gilt auch für neu gekoppelte Geräte. Der Abgleich läuft unabhängig von geöffneten Menüs und der Visualisierung. Ein ESP, der offline ist, spricht oder ein Update installiert, holt den Abgleich später nach. Die Übersicht meldet die Übernahme, sobald der ESP die Werte zurückliefert. Beim Abschalten der gemeinsamen Vorgabe bleiben die zuletzt übertragenen Werte auf den Geräten.
+
+Gerätename, Raum, Ziel der Sprachausgabe und Stummschaltung bleiben immer individuell.
+
+### Gemeinsame Zugänge und Nextcloud
+
+In der Instanzkonfiguration lassen sich OpenAI-Schlüssel, MCP-Adresse mit Token, Nextcloud-Testlink und Diagnosefreigabe unabhängig voneinander zentral hinterlegen. Pro Zugang kannst du einzelne Geräte ausnehmen. Die Eingabe eines zentralen Zugangs ist freiwillig. Bestehende Schlüssel werden nicht aus den ESPs ausgelesen. Trage sie für die zentrale Verwendung einmal in Symcon ein. Die Kachel enthält keine Eingabefelder für die zentralen Zugänge.
+
+Symcon speichert diese Werte in Instanzattributen. Schütze die Symcon-Installation und ihre Sicherungen entsprechend. Die Übertragung erfolgt über die bestehende lokale HTTP-Verbindung zum gekoppelten ESP. Verwende dafür ein vertrauenswürdiges Netz. Die Bestätigung der Übertragung ersetzt keinen Verbindungstest beim jeweiligen Dienst. Unter **OpenAI und MCP** am jeweiligen Gerät kannst du die Verbindungen prüfen.
+
+Der Diagnose-Upload und das Weckworttraining werden für jeden ESP separat freigegeben. Eine neue gemeinsame Freigabe ändert das Ziel bereits aktiver Uploads. Die Deaktivierung der zentralen Verwaltung löscht die auf den ESPs gespeicherten Zugangsdaten nicht.
 
 Die Repository-Umbenennung ändert bestehende Firmware nicht. Beta 0.50.96 verwendet für reguläre Updates weiterhin den bisherigen Pfad unter Musik-und-Sprache. Der Nextcloud-Testkanal ist davon unabhängig.
 
