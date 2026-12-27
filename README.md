@@ -89,7 +89,9 @@ Die Kachel zeigt alle ESPs gleichzeitig. Auf schmalen Bildschirmen stehen die Ge
 
 ### Gemeinsame Einstellungen und Ausnahmen
 
-Nach dem Update bleiben deine bisherigen Gerätewerte erhalten. Öffne **Gemeinsame Einstellungen** in der Instanz oder als Administrator in der Kachel. Wähle beispielsweise **Stimme**, aktiviere die gemeinsame Verwendung und lege den Wert fest. Unter **Individuell einstellen für** kannst du einzelne ESPs ausnehmen. Für eine Ausnahme bleibt der bisherige Gerätewert aktiv und lässt sich im Gerätebereich ändern.
+Die Instanz zeigt Sprache, Lautstärke, Mikrofon und Weckwort direkt an. Bei unterschiedlichen Werten stehen die zuletzt gemeldeten Werte der einzelnen ESPs daneben. Ohne Häkchen bei **Gemeinsam** dient der angezeigte Wert als Vorschlag. Die bisherigen Gerätewerte bleiben erhalten.
+
+Für eine gemeinsame Stimme bei **Stimme** den Haken **Gemeinsam** setzen und die Stimme auswählen. Unter **Ausnahmen** beim jeweiligen ESP kannst du einzelne Werte ausnehmen. Anschliessend **Gemeinsame Einstellungen speichern** wählen. Individuelle Werte wie Name, Raum und Sprachausgabe stehen direkt im Abschnitt des jeweiligen ESPs. In der Kachel finden Administratoren die Ausnahmen direkt neben **Gemeinsam**.
 
 Symcon speichert jede gemeinsame Vorgabe dauerhaft. Sie gilt auch für neu gekoppelte Geräte. Der Abgleich läuft unabhängig von geöffneten Menüs und der Visualisierung. Ein ESP, der offline ist, spricht oder ein Update installiert, holt den Abgleich später nach. Die Übersicht meldet die Übernahme, sobald der ESP die Werte zurückliefert. Beim Abschalten der gemeinsamen Vorgabe bleiben die zuletzt übertragenen Werte auf den Geräten.
 

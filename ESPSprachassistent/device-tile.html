@@ -63,7 +63,12 @@
         article header small {color:var(--tile-accent)}
         #common {margin:0 0 .85rem}
         #shared-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:0 1rem}
-        #shared-fields details {padding:.6rem;margin-top:.5rem}
+        #shared-fields > div {border-bottom:1px solid var(--tile-border);padding:.35rem 0}
+        #shared-fields details {border:none;padding:0;font-size:.9rem}
+        #shared-fields summary {font-weight:400}
+        #shared-fields .field {font-weight:600}
+        #shared-fields .exception {font-size:.9rem}
+        #shared-fields .controls {display:flex;gap:.55rem;align-items:center;flex-wrap:wrap;justify-content:space-between}
         #shared-fields label {overflow-wrap:anywhere}
         .exception {display:flex;align-items:center;gap:.3rem;margin:.4rem 0}
         .rule-status {display:block;font-weight:400;font-size:.88rem;margin:.25rem 0}
@@ -172,7 +177,7 @@ function renderShared(state) {
     snapshot = state;
     const fields = state.common_fields || {};
     const rules = state.rules || {};
-    const signature = JSON.stringify([Object.keys(fields),rules,devices.map(d=>[d.key,d.name])]);
+    const signature = JSON.stringify([fields,rules,devices.map(d=>[d.key,d.name])]);
     if (sharedDraft.size || saving || commonSignature === signature) return;
     commonSignature = signature;
     byId('common').hidden = !Object.keys(fields).length;
@@ -180,28 +185,27 @@ function renderShared(state) {
     container.replaceChildren();
     for (const [key, field] of Object.entries(fields)) {
         const rule = rules[key];
-        const group = document.createElement('details');
-        const heading = document.createElement('summary');
+        const group = document.createElement('div');
         const caption = ({speech_volume:'Sprachlautstärke am ESP',sonos_speech_volume:'Sprachlautstärke externe Geräte'})[key] || field.caption;
-        heading.textContent = caption;
-        const status = document.createElement('span');
-        status.className = 'rule-status';
-        heading.append(status);
-        group.append(heading);
-        function checkbox(text, checked) {
+        const bar = document.createElement('div');
+        bar.className='controls';
+        const more = document.createElement('details');
+        const status = document.createElement('summary');
+        more.append(status);
+        function checkbox(text, checked, parent=more) {
             const label = document.createElement('label');
             label.className = 'exception';
             const control = document.createElement('input');
             control.type = 'checkbox';
             control.checked = checked;
             label.append(control,text);
-            group.append(label);
+            parent.append(label);
             return control;
         }
-        const use = checkbox('Gemeinsam verwenden', !!rule);
+        const use = checkbox('Gemeinsam', !!rule, bar);
         const row = document.createElement('label');
         row.className = 'field';
-        row.textContent = 'Wert';
+        row.textContent = caption;
         const choices = field.options || [];
         const input = document.createElement(choices.length ? 'select' : 'input');
         const value = rule?.value ?? field.value;
@@ -219,20 +223,16 @@ function renderShared(state) {
         const span=document.createElement('span');
         span.append(input,field.suffix || '');
         row.append(span);
-        group.append(row);
-        const title=document.createElement('small');
-        title.textContent='Individuell einstellen für';
-        group.append(title);
+        group.append(row,bar);
+        bar.append(more);
         const exceptions=devices.map(d=>[d,checkbox(d.name,rule?.except.includes(d.key) || false)]);
         function update(changed) {
             const current = choices.length ? choices[input.selectedIndex]?.value :
                 input.type==='checkbox' ? input.checked : input.type==='number' ? input.valueAsNumber : input.value;
             const except = exceptions.filter(([,box])=>box.checked).map(([d])=>d);
-            const shown = choices.length ? choices[input.selectedIndex]?.caption : input.type==='checkbox' ?
-                (current?'Ein':'Aus') : String(current)+(field.suffix || '');
             input.disabled=!use.checked;
-            for (const [,box] of exceptions) box.disabled=!use.checked;
-            status.textContent=use.checked ? shown+(except.length?' · ausser '+except.map(d=>d.name).join(', '):' · alle ESPs') : 'Individuell';
+            more.hidden=!use.checked;
+            status.textContent=except.length ? 'Ausnahmen · '+except.map(d=>d.name).join(', ') : 'Ausnahmen';
             if (changed) {
                 sharedDraft.set(key,{enabled:use.checked,value:current,except:except.map(d=>d.key)});
                 byId('shared-submit').disabled=false;
