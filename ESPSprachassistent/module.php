@@ -610,7 +610,7 @@ class ESPSprachassistent extends IPSModule
             $paired = $this->LinkConfirmed($status);
             if ($paired) {
                 $this->RememberFields($status);
-                // Internal to GetConfigurationForm. Keep share URLs out of the summary.
+                // Internal to GetConfigurationForm. Only the admin form receives matching links.
                 $form['accessSnapshot'] = [
                     'openai'=>$status['key_set'] ?? $status['key_saved'] ?? null,
                     'mcp'=>$status['symcon']['token_saved'] ?? null,
@@ -619,10 +619,6 @@ class ESPSprachassistent extends IPSModule
                     'test'=>$status['update']['test']['url'] ?? null,
                     'diag'=>$status['diagnostics_upload']['url'] ?? null
                 ];
-                foreach (['test','diag'] as $service) {
-                    $url = $form['accessSnapshot'][$service];
-                    if (is_string($url) && $url !== '') $form['accessSnapshot'][$service] = hash('sha256', $url);
-                }
             }
             $pairing = (int) $this->DGetBuffer('PairingDeadline') > time();
             $attempted = $this->DGetBuffer('PairingAttempt') === $this->PairingKey();
@@ -2847,18 +2843,29 @@ class ESPSprachassistent extends IPSModule
         foreach (self::SERVICES as $name=>$caption) {
             $rule = $access[$name] ?? null;
             $prefix = 'Service_' . $name;
-            $row = [];
-            if ($name === 'mcp') $row[] = ['type'=>'ValidationTextBox','name'=>$prefix . '_endpoint',
-                'caption'=>'MCP-Adresse','value'=>$rule['endpoint'] ?? $commonEndpoint];
-            $row[] = ['type'=>'PasswordTextBox','name'=>$prefix . '_secret',
-                'caption'=>($name === 'mcp' ? 'Neuer MCP-Token' : ($name === 'openai' ? 'Neuer OpenAI-Schlüssel' : $caption . ' · neuer Link'))];
-            $edits[] = ['type'=>'RowLayout','items'=>$row];
+            $values = array_column($snapshots, $name);
+            $complete = count($values) === count($devices) && $values && !in_array(false, array_map('boolval', $values), true);
+            $link = in_array($name, ['test','diag'], true);
+            if ($name === 'mcp') $edits[] = ['type'=>'ValidationTextBox','name'=>$prefix . '_endpoint',
+                'caption'=>'MCP-Adresse','width'=>'100%','value'=>$rule['endpoint'] ?? $commonEndpoint];
+            $value = ($rule || $complete) ? self::STORED_MASK : '';
+            if ($link) {
+                // Existing device links are already visible in the individual admin forms.
+                // Never expose a centrally held share token in the form JSON.
+                $value = $complete && count(array_unique($values)) === 1 ? $values[0] : '';
+                if ($rule) {
+                    $host = parse_url($rule['secret'], PHP_URL_HOST);
+                    $value = 'https://' . $host . '/' . self::STORED_MASK;
+                }
+            }
+            $edits[] = ['type'=>$link ? 'ValidationTextBox' : 'PasswordTextBox','name'=>$prefix . '_secret',
+                'caption'=>$name === 'mcp' ? 'MCP-Token' : $caption, 'width'=>'100%', 'value'=>$value];
             $this->ExceptionFields($exceptions, $devices, $prefix, $caption, $rule);
         }
         array_splice($items, 1, 0, [
             ...$services,
             ['type'=>'ExpansionPanel','caption'=>'OpenAI, MCP und Nextcloud für alle ändern','items'=>[
-                ['type'=>'Label','caption'=>'Nur für neue gemeinsame Zugänge ausfüllen. Leere Schlüsselfelder und Links behalten die gespeicherten Werte.'],
+                ['type'=>'Label','caption'=>'Punkte zeigen gespeicherte Zugangsdaten an. Zum Ändern den gesamten Feldinhalt ersetzen.'],
                 ['type'=>'Label','caption'=>'Symcon verteilt neue Vorgaben auch an künftig gekoppelte ESPs. Bei einer neuen MCP-Adresse den Token mit eingeben.'],
                 ...$edits
             ]]
@@ -2892,6 +2899,7 @@ class ESPSprachassistent extends IPSModule
         }
     }
 
+    private const STORED_MASK = '••••••••';
     private const SERVICES = ['openai'=>'OpenAI-Schlüssel','mcp'=>'MCP-Adresse und Token',
         'test'=>'Nextcloud · Testfirmware','diag'=>'Nextcloud · Diagnose'];
 
@@ -2919,6 +2927,14 @@ class ESPSprachassistent extends IPSModule
         $endpoint = $entry['endpoint'] ?? '';
         if (!isset(self::SERVICES[$service]) || !is_array($except) || !is_bool($enabled) ||
             !is_string($secret) || !is_string($endpoint)) return 'Ungültige Auswahl.';
+        $secret = trim($secret);
+        if (str_contains($secret, '•')) {
+            $masked = in_array($service, ['test','diag'], true) && isset($rules[$service])
+                ? 'https://' . parse_url($rules[$service]['secret'], PHP_URL_HOST) . '/' . self::STORED_MASK
+                : self::STORED_MASK;
+            if ($secret !== $masked) return 'Bitte den gesamten Feldinhalt ersetzen.';
+            $secret = '';
+        }
         foreach ($except as $id) if (!in_array($id, $this->ActiveKeys(), true)) return 'Unbekannter ESP.';
         if (!$enabled) {
             if (trim($secret) !== '') return 'Zum Speichern bitte das Häkchen setzen.';
