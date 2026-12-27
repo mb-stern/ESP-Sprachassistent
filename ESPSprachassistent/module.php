@@ -181,9 +181,10 @@ class ESPSprachassistent extends IPSModule
 
     private function DeviceTileName(array $status = []): string
     {
-        return trim((string) ($status['symcon']['device_name'] ?? '')) ?:
-            ($this->DGetBuffer('ReportedName') ?: ($this->slot ? $this->Members()[$this->slot]['name'] :
-                (trim(IPS_GetName($this->InstanceID)) ?: 'ESP-Lautsprecher')));
+        $name = trim((string) ($status['symcon']['device_name'] ?? '')) ?: $this->DGetBuffer('ReportedName');
+        if ($name !== '') return $name;
+        if ($this->slot) return trim((string) ($this->Members()[$this->slot]['name'] ?? '')) ?: 'ESP #' . $this->slot;
+        return trim((string) IPS_GetName($this->InstanceID)) ?: 'ESP-Lautsprecher';
     }
 
     private function SyncOne(int $centre, string $revision, string $json): void
@@ -982,7 +983,8 @@ class ESPSprachassistent extends IPSModule
         $stop = time() >= $deadline;
         try {
             $status = $this->PairedStatus();
-            $update = $status['update'];
+            $update = $status['update'] ?? null;
+            if (!is_array($update) || !$update) throw new RuntimeException('Der ESP meldet noch keinen Firmwarestatus.');
             $this->UpdateFirmwareStatus($status);
             if ($expected !== '' && ($update['installed_version'] ?? '') === $expected && ($update['boot_confirmed'] ?? false)) {
                 $this->DUpdateFormField($name . 'Status', 'caption', $expected . ' installiert und Neustart bestätigt.');
@@ -2119,9 +2121,36 @@ class ESPSprachassistent extends IPSModule
         return [$this->InstanceID, ...array_keys(array_filter($this->Members(), fn($d) => empty($d['pending'])))];
     }
 
+    // A running timer may outlive its module interface during a library reload.
+    // Abort this tick at the first failed read, before empty defaults can be saved.
+    private function TimerTick(callable $work): void
+    {
+        if (IPS_GetKernelRunlevel() !== KR_READY || !IPS_InstanceExists($this->InstanceID)) return;
+        $previous = null;
+        $unavailable = null;
+        $previous = set_error_handler(static function ($level, $message, $file, $line) use (&$previous, &$unavailable) {
+            if (($level === E_WARNING || $level === E_USER_WARNING) && trim($message) === 'InstanceInterface is not available') {
+                $unavailable = new ErrorException($message, 0, $level, $file, $line);
+                throw $unavailable;
+            }
+            return $previous ? $previous($level, $message, $file, $line) : false;
+        });
+        try {
+            if (!$this->Retired()) $work();
+        } catch (ErrorException $error) {
+            if ($error !== $unavailable) throw $error;
+        } finally {
+            restore_error_handler();
+        }
+    }
+
     public function RefreshMusicTile(): void
     {
-        if ($this->Retired() || IPS_GetKernelRunlevel() !== KR_READY) return;
+        $this->TimerTick(fn() => $this->RefreshFleet());
+    }
+
+    private function RefreshFleet(): void
+    {
         $draft = $this->GetBuffer('FormDraft');
         if ($draft !== '' && (json_decode($draft, true)['expires'] ?? 0) < time()) $this->SetBuffer('FormDraft', '');
         if ($this->GetBuffer('SyncSoon') === '1') {
@@ -2184,12 +2213,16 @@ class ESPSprachassistent extends IPSModule
 
     public function PollFirmwareStatus(): void
     {
-        foreach ($this->ActiveKeys() as $id) $this->At($id, fn() => $this->PollOneFirmware());
+        $this->TimerTick(function () {
+            foreach ($this->ActiveKeys() as $id) $this->At($id, fn() => $this->PollOneFirmware());
+        });
     }
 
     public function PollPairingStatus(): void
     {
-        foreach ($this->ActiveKeys() as $id) $this->At($id, fn() => $this->PollOnePairing());
+        $this->TimerTick(function () {
+            foreach ($this->ActiveKeys() as $id) $this->At($id, fn() => $this->PollOnePairing());
+        });
     }
 
     public function UsesMusicCentre(int $centre): bool
