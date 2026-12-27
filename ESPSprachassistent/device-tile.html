@@ -56,6 +56,14 @@
             .field { grid-template-columns: minmax(0, 1fr) minmax(4rem, 38%); font-size: .92rem; }
         }
         [hidden] { display: none !important; }
+        #history {max-height:26rem;overflow:auto}
+        #history li {display:grid;grid-template-columns:5rem minmax(7rem,1fr) minmax(9rem,2fr) auto;overflow-wrap:anywhere}
+        #history time {font-variant-numeric:tabular-nums}
+        #history .accepted {color:var(--tile-accent)}
+        @media(max-width:38rem) {
+            #history li {grid-template-columns:auto 1fr auto;font-size:.9rem}
+            #history .words {grid-row:2;grid-column:1/-1}
+        }
         .words { flex: 1; min-width: 7rem; overflow-wrap: anywhere; }
         #speakers {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:.75rem;align-items:start}
         article {min-width:0;border:1px solid var(--tile-border);padding:.75rem;border-radius:.6rem}
@@ -87,6 +95,21 @@
         </form>
     </details>
     <div id="speakers"></div>
+    <details id="fleet-update" hidden>
+        <summary>Firmware-Update für alle ESPs</summary>
+        <label class="field">Version<select id="channel"><option value="regular">Regulär</option><option value="test">Testversion</option></select></label>
+        <ul id="versions"></ul>
+        <div class="actions">
+            <button id="check-all">Alle prüfen</button>
+            <button id="install-all" disabled>Installieren</button>
+        </div>
+        <p id="batch-status" role="status"></p>
+    </details>
+    <details id="recent" open>
+        <summary>Letzte Weckwortprüfungen</summary>
+        <p id="empty">Verlauf wird geladen …</p>
+        <ul id="history"></ul>
+    </details>
     <template id="device-template">
     <article>
     <header>
@@ -138,11 +161,6 @@
         </fieldset>
         <p id="firmware-blocked" class="feedback" hidden></p>
         <p id="update-feedback" class="feedback" role="status"></p>
-    </details>
-    <details id="recent" hidden>
-        <summary>Letzte Weckwortprüfungen</summary>
-        <p id="empty">Keine Prüfungen vorhanden.</p>
-        <ul id="history"></ul>
     </details>
     </div>
     </article>
@@ -310,7 +328,7 @@ let busy = false;
 let requestQueue = Promise.resolve();
 let lastFirmware = '';
 let settingsSignature = '';
-let historySignature = '';
+
 let settingsControls = new Map();
 const settingsDraft = new Map();
 let savingSettings = false;
@@ -351,13 +369,14 @@ async function request(action, data, feedback, key) {
         resolveFirmwareInstall(state.update);
         renderSettings(state.settings);
         renderManagement(state);
-        renderHistory(state.wake_history, state.wake_history_available !== false);
+        report(selected, state);
         return state;
     } catch (error) {
         if (key !== selected) return null;
         if (action === 'state') {
             el('summary').textContent = (lastFirmware ? 'Firmware ' + lastFirmware + ' · ' : '') + 'Kein aktueller Abgleich mit dem ESP';
             el('activity').textContent = '';
+            report(selected, null);
         }
         if (action !== 'state' || !requestedFirmware || Date.now() >= requestedFirmware.deadline) {
             feedback.textContent = error.message;
@@ -450,7 +469,7 @@ function resolveFirmwareInstall(update) {
     if (!requestedFirmware?.accepted) return;
     const {version, deadline} = requestedFirmware;
     let message;
-    if (update?.installed && update.boot_confirmed && !update.busy) {
+    if (update?.installed && update.boot_confirmed && !update.busy && (update.installed === version || Date.now() >= deadline)) {
         message = update.installed === version
             ? version + ' installiert und Neustart bestätigt.'
             : version + ' wurde nicht installiert. Auf dem ESP läuft ' + update.installed + '.';
@@ -466,7 +485,7 @@ function resolveFirmwareInstall(update) {
 function renderManagement(state) {
     const {admin, update} = state;
     const waitingForBoot = update?.boot_confirmed === false;
-    const busy = managing || state.active || !!update?.busy || waitingForBoot;
+    const busy = managing || !!requestedFirmware || state.active || !!update?.busy || waitingForBoot;
     el('update-panel').hidden = !update;
     if (update) {
         el('installed-firmware').textContent = 'Installiert · ' + (update.installed || 'unbekannt');
@@ -506,6 +525,7 @@ async function manage(action, data, feedback) {
         return await run(action, data, feedbackElement);
     } finally {
         managing = false;
+        renderBatch();
         renderManagement(deviceState);
         updateSettingsButtons();
     }
@@ -557,34 +577,11 @@ el('test-link').addEventListener('submit', async event => {
 });
 el('test-link-clear').addEventListener('click', () => firmware('address', {test:true, url:''}));
 
-function renderHistory(history, available) {
-    el('recent').hidden = !available || !history?.length;
-    if (!available) {
-        el('empty').textContent = 'Weckwortverlauf zurzeit nicht abrufbar.';
-        el('empty').hidden = false;
-        return;
-    }
-    const signature = JSON.stringify(history);
-    el('empty').textContent = 'Keine Prüfungen vorhanden.';
-    el('empty').hidden = history.length > 0;
-    if (signature === historySignature) return;
-    historySignature = signature;
-    const verdicts = {accepted: 'Bestätigt', rejected: 'Abgewiesen', timeout: 'Zeitlimit', error: 'Verbindungsfehler'};
-    el('history').replaceChildren(...history.map(item => {
-        const row = document.createElement('li');
-        const when = document.createElement('time');
-        when.textContent = item.epoch > 0 ? new Date(item.epoch * 1000).toLocaleTimeString('de-CH') : '—';
-        const words = document.createElement('span');
-        words.className = 'words';
-        words.textContent = item.text || '—';
-        const verdict = document.createElement('span');
-        verdict.textContent = verdicts[item.state] || '—';
-        row.append(when, words, verdict);
-        return row;
-    }));
-}
-
 function refresh(force = false) {
+    if (requestedFirmware && Date.now() >= requestedFirmware.deadline) {
+        resolveFirmwareInstall(null);
+        if(deviceState) renderManagement(deviceState);
+    }
     if (document.hidden || busy || savingSettings || (!force && Date.now() < nextRefresh)) return;
     nextRefresh = Date.now() + (requestedFirmware ? 2000 : 6000);
     void run('state');
@@ -593,8 +590,116 @@ document.addEventListener('visibilitychange', () => refresh(true));
 window.addEventListener('focus', () => refresh(true));
 setInterval(refresh, 2000);
 refresh();
-return {refresh};
+return {refresh, ready:()=>!managing && !requestedFirmware && !savingSettings,
+    async updateAll(operation,test,offer) {
+        if (operation==='check') return firmware('check',{test});
+        requestedFirmware={version:offer.available,deadline:Date.now()+240000};
+        nextRefresh=0;
+        const reply=await firmware('install',{test,version:offer.available,sha256:offer.sha256});
+        if (!reply) {
+            requestedFirmware=null;
+            renderManagement(deviceState);
+        }
+        return reply;
+    }
+};
 }
+const fleet=new Map(), logs=new Map(), results=new Map();
+let historySignature='', batch=false;
+function report(key,state) {
+    fleet.set(key,state);
+    if (state?.wake_history_available!==false && Array.isArray(state?.wake_history)) {
+        logs.set(key,state.wake_history);
+    }
+    const rows=devices.flatMap(d=>(logs.get(d.key)||[]).map(item=>({...item,speaker:fleet.get(d.key)?.name||d.name})));
+    rows.sort((a,b)=>(b.epoch||0)-(a.epoch||0));
+    const signature=JSON.stringify(rows);
+    const missing=devices.filter(d=>fleet.has(d.key) && (!fleet.get(d.key)||fleet.get(d.key).wake_history_available===false));
+    byId('empty').textContent=missing.length ? 'Kein aktueller Verlauf · '+missing.map(d=>d.name).join(', ') :
+        rows.length ? '' : 'Keine Prüfungen vorhanden.';
+    byId('empty').hidden=!byId('empty').textContent;
+    if(signature!==historySignature) {
+        historySignature=signature;
+        const verdicts={accepted:'Bestätigt',rejected:'Abgewiesen',timeout:'Zeitlimit',error:'Verbindungsfehler'};
+        byId('history').replaceChildren(...rows.map(item=>{
+            const li=document.createElement('li'), when=document.createElement('time');
+            const date=new Date(item.epoch*1000);
+            when.textContent=item.epoch>0 ? date.toLocaleTimeString('de-CH') : '—';
+            if(item.epoch>0) when.title=date.toLocaleString('de-CH');
+            const name=document.createElement('strong'), words=document.createElement('span'), verdict=document.createElement('span');
+            name.textContent=item.speaker;
+            words.className='words';
+            words.textContent=item.text||'—';
+            verdict.textContent=verdicts[item.state]||'—';
+            if(item.state==='accepted') verdict.className='accepted';
+            li.append(when,name,words,verdict);
+            return li;
+        }));
+    }
+    const progress=results.get(key);
+    if(progress?.version && state?.update?.boot_confirmed && !state.update.busy && state.update.installed===progress.version)
+        results.set(key,{text:'Neustart bestätigt'});
+    else if(progress?.version && Date.now()>progress.deadline)
+        results.set(key,{text:'Neustart nicht bestätigt'});
+    renderBatch();
+}
+function candidates(operation) {
+    const name=byId('channel').value;
+    return devices.flatMap(d=>{
+        const state=fleet.get(d.key), u=state?.update, offer=u?.[name];
+        if(!panels.get(d.key)?.ready() || !state?.admin || state.active || !offer?.configured ||
+            u.busy || !u.boot_confirmed || !offer['can_'+operation]) return [];
+        return [{key:d.key,name:state.name||d.name,offer}];
+    });
+}
+function renderBatch() {
+    byId('fleet-update').hidden=![...fleet.values()].some(s=>s?.admin && s.update);
+    const channel=byId('channel').value;
+    byId('versions').replaceChildren(...devices.map(d=>{
+        const s=fleet.get(d.key), u=s?.update, offer=u?.[channel], li=document.createElement('li');
+        const label=document.createElement('strong');
+        label.textContent=(s?.name||d.name)+(u?.installed?' · '+u.installed:'');
+        const message=results.get(d.key)?.text || (!s?'Nicht erreichbar':s.active?'Gespräch läuft':
+            u?.busy?'Update läuft …':!offer?.configured?'Kanal nicht eingerichtet':offer.message);
+        li.append(label,message||'');
+        return li;
+    }));
+    const count=candidates('install').length;
+    byId('channel').disabled=batch;
+    byId('check-all').disabled=batch||!candidates('check').length;
+    byId('install-all').disabled=batch||!count;
+    byId('install-all').textContent=count?'Auf '+count+(count===1?' ESP':' ESPs')+' installieren':'Installieren';
+}
+byId('channel').onchange=()=>{results.clear();byId('batch-status').textContent='';renderBatch();};
+async function runBatch(operation) {
+    if(batch) return;
+    const list=candidates(operation), test=byId('channel').value==='test';
+    if(!list.length) return;
+    if(operation==='install' && !window.confirm((test?'Testversion':'Firmware')+' installieren und diese ESPs neu starten?\n'+
+        list.map(x=>x.name+' · '+x.offer.available).join('\n'))) return;
+    batch=true;
+    results.clear();
+    let sent=0;
+    try {
+        for(const {key,name,offer} of list) {
+            byId('batch-status').textContent=name+' …';
+            renderBatch();
+            if(!candidates(operation).some(d=>d.key===key)) continue;
+            const reply=await panels.get(key).updateAll(operation,test,offer);
+            if(!reply) results.set(key,{text:'Auftrag nicht bestätigt · Einzelstatus prüfen'});
+            else {
+                sent++;
+                if(operation==='install') results.set(key,{text:'Warte auf Neustart · '+offer.available,version:offer.available,deadline:Date.now()+240000});
+            }
+        }
+    } finally {
+        batch=false;
+        byId('batch-status').textContent=(operation==='install'?'Installation':'Prüfung')+' angefordert · '+sent+' von '+devices.length;
+        renderBatch();
+    }
+}
+byId('check-all').onclick=()=>runBatch('check');
+byId('install-all').onclick=()=>runBatch('install');
 mount(devices);
 </script>
 </body>

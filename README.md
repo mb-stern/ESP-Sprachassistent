@@ -1,5 +1,7 @@
 # ESP-Sprachassistent
 
+Für die Instanzkonfiguration mit Passwortfeldern wird Symcon ab 8.1 benötigt.
+
 Der ESP erkennt «Hey Symcon» lokal. Für das anschliessende Sprachgespräch benötigt er eine Internetverbindung und einen eigenen OpenAI-API-Schlüssel. Über einen kompatiblen MCP-Server kannst du zusätzlich dein Zuhause abfragen und steuern.
 
 **Die Musikzentrale ist optional.** Auch ohne sie kann der Assistent über den Lautsprecher am ESP, Sonos, Bose SoundTouch oder einen LMS-Player antworten. Wenn du Musik aus deiner Bibliothek oder Webradio per Sprache auswählen und steuern möchtest, verbindest du den ESP mit der separaten [Musikzentrale](https://github.com/mb-stern/Musikzentrale/tree/development).
@@ -34,13 +36,13 @@ Bei einer bestehenden Installation übernimmt die gekoppelte Instanz mit der kle
 
 Jeder ESP behält seine Einstellungen, seine Zugangsdaten und seinen Webhook. Erst nach Prüfung der Gerätekennung, der authentifizierten Verbindung, der übernommenen Daten und des Webhooks wird die alte Instanz entfernt. Bei nicht erreichbaren Geräten wird die Prüfung wiederholt. Instanzen mit Kindern, Links oder registrierten Referenzen bleiben nach der Übernahme als inaktive Objekte erhalten.
 
-Für eine neue Installation nach der WLAN-Einrichtung den ersten ESP über **Discovery-Instanzen** anlegen. Weitere Lautsprecher lassen sich in der gemeinsamen Instanz über **ESP hinzufügen → Weitere ESPs suchen** direkt koppeln. Symcon startet die Kopplung nach dem Anlegen oder nach dem Übernehmen einer manuell eingetragenen ESP-Adresse. Symcon ermittelt seine lokale Adresse, richtet den Webhook ein und zeigt den Kopplungsstatus in der Instanz. Ist am ESP ein Web-Passwort gesetzt, dieses in der Instanz eintragen und übernehmen.
+Für eine neue Installation nach der WLAN-Einrichtung den ersten ESP über **Discovery-Instanzen** anlegen. In der gemeinsamen Instanz **ESP hinzufügen → Im Netzwerk suchen** öffnen, neue Geräte anhaken und mit Symcon übernehmen. Neu gekoppelte ESPs erhalten die gemeinsamen Zugänge. Symcon startet die Kopplung nach dem Anlegen oder nach dem Übernehmen einer manuell eingetragenen ESP-Adresse. Symcon ermittelt seine lokale Adresse, richtet den Webhook ein und zeigt den Kopplungsstatus in der Instanz. Ist am ESP ein Web-Passwort gesetzt, dieses in der Instanz eintragen und übernehmen.
 
 ### OpenAI und Haussteuerung
 
 Unter **OpenAI und MCP** hinterlegst du den OpenAI-Schlüssel und bei Bedarf die Adresse und den Token deines MCP-Servers. Du kannst beispielsweise den [MCP-Server von Symcon](https://www.symcon.de/de/service/dokumentation/entwicklerbereich/sdk-tools/ki-agenten/mcp-server/) unter **Kern-Instanzen → MCP** einrichten oder den Hausagenten von bumaas verwenden.
 
-Unter **OpenAI und MCP** siehst du pro gekoppeltem ESP die Ergebnisse der Verbindungsprüfungen. Mit **Speichern und Verbindungen prüfen** prüfst du auch bereits hinterlegte Zugänge. Leere Schlüsselfelder behalten die am ESP gespeicherten Werte. Der ESP prüft MCP lesend. Die OpenAI-Schlüsselprüfung fragt ab Firmware 0.50.84 die Modellliste ohne Sprachaufnahme ab. Ältere Firmware zeigt **Speichern und MCP prüfen**.
+Unter **OpenAI und MCP** siehst du pro gekoppeltem ESP die Ergebnisse der Verbindungsprüfungen. Nach dem Übernehmen kannst du mit **Verbindungen prüfen** die hinterlegten Zugänge testen. Leere Schlüsselfelder behalten die am ESP gespeicherten Werte. Der ESP prüft MCP lesend. Die OpenAI-Schlüsselprüfung fragt ab Firmware 0.50.84 die Modellliste ohne Sprachaufnahme ab.
 
 In der **Gerätekonfiguration** eines gekoppelten ESP unter **Einstellungen von ESP übernehmen** den Quell-ESP wählen. Mit Modul 0.2.68, Ziel-Firmware 0.50.90 und Quell-Firmware ab 0.50.89 werden auch Sprachausgabe, OpenAI-Schlüssel, MCP-Einstellungen und die Nextcloud-Links für Test-OTA und Diagnose übernommen. Der Gerätename und der Raum stammen vom Ziel-ESP.
 
@@ -83,7 +85,7 @@ Bei einer verbundenen Musikzentrale verwaltest du die freigegebenen Lautsprecher
 
 Die Geräteinstanz zeigt den installierten Firmwarestand und den Verbindungsstatus. Unter **Firmware-Update** kannst du reguläre Updates und Nextcloud-Testversionen prüfen und installieren. Der reguläre Kanal ist in der Firmware fest auf GitHub eingestellt. Für Testversionen kannst du einen optionalen HTTPS-Freigabelink zum Ordner oder die direkte Adresse zu `ota-test.json` eintragen. Unter **Nextcloud-Diagnose** kannst du eine separate Freigabe für Diagnose-Uploads hinterlegen.
 
-Unter **Nextcloud-Diagnose** lässt sich ab Firmware 0.50.102 pro ESP das **Weckworttraining** aktivieren. Bei aktivem Diagnose-Upload lädt das Gerät bestätigte und abgewiesene Weckwortprüfungen als WAV mit der Entscheidung von OpenAI hoch. Die Aufnahmen können auch Hintergrundgespräche enthalten. Die Schalter werden sofort gespeichert. «Freigabeadresse speichern» gilt nur für die Adresse. Das Training ist standardmässig aus. Die von OpenAI verstandenen Worte werden beim Weckworttraining automatisch mitgesendet.
+Unter **Nextcloud-Diagnose** lässt sich ab Firmware 0.50.102 pro ESP das **Weckworttraining** aktivieren. Bei aktivem Diagnose-Upload lädt das Gerät bestätigte und abgewiesene Weckwortprüfungen als WAV mit der Entscheidung von OpenAI hoch. Die Aufnahmen können auch Hintergrundgespräche enthalten. Adresse und Schalter werden beim Übernehmen der Instanzkonfiguration gespeichert. Das Training ist standardmässig aus. Die von OpenAI verstandenen Worte werden beim Weckworttraining automatisch mitgesendet.
 
 Die Kachel zeigt alle ESPs gleichzeitig. Auf schmalen Bildschirmen stehen die Geräte untereinander. Bei jedem ESP findest du die individuellen Einstellungen, die Firmware-Updates und bei vorhandenen Einträgen den Weckwortverlauf. OpenAI und MCP sowie die Nextcloud-Diagnose richtest du in der Instanzkonfiguration ein.
 
@@ -91,7 +93,7 @@ Die Kachel zeigt alle ESPs gleichzeitig. Auf schmalen Bildschirmen stehen die Ge
 
 Die Instanz zeigt Sprache, Lautstärke, Mikrofon und Weckwort direkt an. Bei unterschiedlichen Werten stehen die zuletzt gemeldeten Werte der einzelnen ESPs daneben. Ohne Häkchen bei **Gemeinsam** dient der angezeigte Wert als Vorschlag. Die bisherigen Gerätewerte bleiben erhalten.
 
-Für eine gemeinsame Stimme bei **Stimme** den Haken **Gemeinsam** setzen und die Stimme auswählen. Unter **Ausnahmen** beim jeweiligen ESP kannst du einzelne Werte ausnehmen. Anschliessend **Gemeinsame Einstellungen speichern** wählen. Individuelle Werte wie Name, Raum und Sprachausgabe stehen direkt im Abschnitt des jeweiligen ESPs. In der Kachel finden Administratoren die Ausnahmen direkt neben **Gemeinsam**.
+Für eine gemeinsame Stimme bei **Stimme** den Haken **Gemeinsam** setzen und die Stimme auswählen. Unter **Ausnahmen** beim jeweiligen ESP kannst du einzelne Werte ausnehmen. Änderungen in der Instanz mit dem normalen Symcon-Dialog übernehmen oder verwerfen. Solange das Formular bearbeitet wird, bleiben die Eingaben als temporärer Entwurf in Symcon. Nach 30 Minuten ohne Bearbeitung bitte das Formular neu öffnen. Die HTML-Kachel hat einen eigenen Speichervorgang. Individuelle Werte wie Name, Raum und Sprachausgabe stehen direkt im Abschnitt des jeweiligen ESPs. In der Kachel finden Administratoren die Ausnahmen direkt neben **Gemeinsam**.
 
 Symcon speichert jede gemeinsame Vorgabe dauerhaft. Sie gilt auch für neu gekoppelte Geräte. Der Abgleich läuft unabhängig von geöffneten Menüs und der Visualisierung. Ein ESP, der offline ist, spricht oder ein Update installiert, holt den Abgleich später nach. Die Übersicht meldet die Übernahme, sobald der ESP die Werte zurückliefert. Beim Abschalten der gemeinsamen Vorgabe bleiben die zuletzt übertragenen Werte auf den Geräten.
 
@@ -99,7 +101,7 @@ Gerätename, Raum, Ziel der Sprachausgabe und Stummschaltung bleiben immer indiv
 
 ### Gemeinsame Zugänge und Nextcloud
 
-In der Instanzkonfiguration lassen sich OpenAI-Schlüssel, MCP-Adresse mit Token, Nextcloud-Testlink und Diagnosefreigabe unabhängig voneinander zentral hinterlegen. Pro Zugang kannst du einzelne Geräte ausnehmen. Die Eingabe eines zentralen Zugangs ist freiwillig. Bestehende Schlüssel werden nicht aus den ESPs ausgelesen. Trage sie für die zentrale Verwendung einmal in Symcon ein. Die Kachel enthält keine Eingabefelder für die zentralen Zugänge.
+Unter **Gemeinsame Verbindungen und Zugänge** lassen sich Musikzentrale, OpenAI-Schlüssel, MCP-Adresse mit Token, Nextcloud-Testlink und Diagnosefreigabe unabhängig voneinander zentral hinterlegen. Pro Zugang kannst du einzelne Geräte ausnehmen. Die Eingabe eines zentralen Zugangs ist freiwillig. Bestehende Schlüssel werden nicht aus den ESPs ausgelesen. Trage sie für die zentrale Verwendung einmal in Symcon ein. Die Kachel enthält keine Eingabefelder für die zentralen Zugänge.
 
 Symcon speichert diese Werte in Instanzattributen. Schütze die Symcon-Installation und ihre Sicherungen entsprechend. Die Übertragung erfolgt über die bestehende lokale HTTP-Verbindung zum gekoppelten ESP. Verwende dafür ein vertrauenswürdiges Netz. Die Bestätigung der Übertragung ersetzt keinen Verbindungstest beim jeweiligen Dienst. Unter **OpenAI und MCP** am jeweiligen Gerät kannst du die Verbindungen prüfen.
 
@@ -114,3 +116,9 @@ Vor dem Wechsel ein Symcon-Backup erstellen und die Instanz-IDs notieren. Zuerst
 ## Unterstützung
 
 [Weiterentwicklung über PayPal unterstützen](https://paypal.me/mbstern)
+
+### Gemeinsame Kachel
+
+Die Gerätekonfiguration bleibt pro ESP separat. **Letzte Weckwortprüfungen** zeigt den Verlauf aller Geräte nach Uhrzeit mit ESP-Name, Wortlaut und Ergebnis. Pro Gerät werden bis zu 16 Einträge angezeigt.
+
+Unter **Firmware-Update für alle ESPs** als Administrator die reguläre Firmware oder Testversion wählen und **Alle prüfen** drücken. Die Übersicht zeigt für jeden ESP die installierte Version und das Ergebnis. Vor dem Installieren werden die beteiligten Geräte mit ihrer jeweiligen Zielversion aufgelistet. Nicht erreichbare oder beschäftigte ESPs und Geräte ohne passendes Angebot werden übersprungen. Die Kachel bis zum Versand aller Aufträge offen lassen. Die Bestätigung des Neustarts erfolgt für jedes Gerät einzeln.

@@ -4,9 +4,9 @@
   "author": "Stefan Künzli",
   "url": "https://github.com/mb-stern/ESP-Sprachassistent",
   "compatibility": {
-    "version": "7.1"
+    "version": "8.1"
   },
-  "version": "0.3.2",
-  "build": 90,
-  "date": 1798406920
+  "version": "0.3.3",
+  "build": 91,
+  "date": 1798407394
 }
