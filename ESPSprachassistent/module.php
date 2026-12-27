@@ -960,12 +960,11 @@ class ESPSprachassistent extends IPSModule
                 'value' => (string) ($upload['url'] ?? '')],
             ['type' => 'CheckBox', 'name' => 'DiagnosticsEnabled', 'caption' => 'Diagnose-Upload aktivieren',
                 'value' => (bool) ($upload['enabled'] ?? false)],
-            ['type' => 'CheckBox', 'name' => 'DiagnosticsTraining', 'caption' => 'Weckworttraining · bestätigte und abgewiesene WAV-Ausschnitte hochladen (bis 2,28 s, auch Hintergrundgespräche)',
+            ['type' => 'CheckBox', 'name' => 'DiagnosticsTraining', 'caption' => 'Weckworttraining',
                 'visible' => isset($upload['wake_training']), 'value' => (bool) ($upload['wake_training'] ?? false)],
-            ['type' => 'CheckBox', 'name' => 'DiagnosticsCloudWords', 'caption' => 'Wortlaut der OpenAI-Weckwortprüfung hochladen',
-                'value' => (bool) ($upload['cloud_words'] ?? false), 'enabled' => (bool) ($upload['active'] ?? false)],
+            ['type' => 'Label', 'visible' => isset($upload['wake_training']), 'caption' => 'Bei bestätigten und abgewiesenen Prüfungen lädt der ESP den kurzen Audioausschnitt und die von OpenAI verstandenen Worte nach Nextcloud hoch. Der Ausschnitt kann auch Hintergrundgespräche enthalten (bis zu 2,28 Sekunden).'],
             ['type' => 'Button', 'caption' => 'Diagnose-Einstellungen übernehmen',
-                'onClick' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled, $DiagnosticsCloudWords ?? null, $DiagnosticsTraining ?? null);'],
+                'onClick' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled, null, $DiagnosticsTraining ?? null);'],
             ['type' => 'Label', 'name' => 'DiagnosticsUploadStatus', 'caption' => ''],
         ]];
     }
@@ -979,34 +978,27 @@ class ESPSprachassistent extends IPSModule
             if ($url !== ($status['url'] ?? '') || $enabled !== ($status['enabled'] ?? false)) {
                 $status = $this->Api('/api/wake-diag', ['action' => 'configure_upload', 'url' => $url, 'enabled' => $enabled], 5) + $status;
             }
-            if ($cloudWords !== null && $cloudWords !== ($status['cloud_words'] ?? false)) {
-                $status = $this->Api('/api/wake-diag', ['action' => 'configure_cloud_words', 'enabled' => $cloudWords], 5) + $status;
-            }
             if ($training !== null && isset($status['wake_training']) && $training !== $status['wake_training']) {
                 $status = $this->Api('/api/wake-diag', ['action' => 'configure_wake_training', 'enabled' => $training], 5) + $status;
             }
+            if ($training !== null && isset($status['wake_training'])) {
+                $this->SyncLegacyTrainingWords($status, $training);
+            }
             $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url'] ?? $url);
-            $this->UpdateFormField('DiagnosticsCloudWords', 'enabled', (bool) ($status['active'] ?? false));
             $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $enabled ? 'Diagnose-Upload aktiv.' : 'Diagnose-Upload aus.');
         } catch (RuntimeException $error) {
             if (isset($status['url'])) $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url']);
             if (isset($status['enabled'])) $this->UpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
             if (isset($status['wake_training'])) $this->UpdateFormField('DiagnosticsTraining', 'value', $status['wake_training']);
-            if (isset($status['cloud_words'])) $this->UpdateFormField('DiagnosticsCloudWords', 'value', $status['cloud_words']);
             $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $error->getMessage());
         }
     }
 
-    public function SetDiagnosticsCloudWords(bool $enabled): void
+    // Firmware 0.50.101 used separate switches. Newer firmware combines both in one event.
+    private function SyncLegacyTrainingWords(array $upload, bool $training): void
     {
-        $status = [];
-        try {
-            $status = $this->PairedStatus()['diagnostics_upload'] ?? [];
-            $this->Api('/api/wake-diag', ['action' => 'configure_cloud_words', 'enabled' => $enabled], 5);
-            $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', 'Einstellung gespeichert.');
-        } catch (RuntimeException $error) {
-            if (isset($status['cloud_words'])) $this->UpdateFormField('DiagnosticsCloudWords', 'value', $status['cloud_words']);
-            $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $error->getMessage());
+        if (isset($upload['cloud_words']) && $upload['cloud_words'] !== $training && (!$training || !empty($upload['active']))) {
+            $this->Api('/api/wake-diag', ['action' => 'configure_cloud_words', 'enabled' => $training], 5);
         }
     }
 
@@ -1591,10 +1583,12 @@ class ESPSprachassistent extends IPSModule
                 'enabled' => ['action' => 'configure_upload', 'url' => (string) ($upload['url'] ?? ''),
                     'enabled' => self::TileToggle($request)],
                 'wake_training' => ['action' => 'configure_wake_training', 'enabled' => self::TileToggle($request)],
-                'cloud_words' => ['action' => 'configure_cloud_words', 'enabled' => self::TileToggle($request)],
                 default => throw new RuntimeException('Unbekannte Diagnose-Einstellung.'),
             };
             $this->Api('/api/wake-diag', $cfg, 5);
+            if ($operation === 'wake_training') {
+                $this->SyncLegacyTrainingWords($upload, $cfg['enabled']);
+            }
             $status = $this->PairedStatus();
             $this->ReloadForm();
             $message = 'Diagnose-Einstellungen gespeichert.';
@@ -1629,7 +1623,6 @@ class ESPSprachassistent extends IPSModule
                 'enabled' => (bool) ($status['diagnostics_upload']['enabled'] ?? false),
                 'active' => (bool) ($status['diagnostics_upload']['active'] ?? false),
                 'wake_training' => $status['diagnostics_upload']['wake_training'] ?? null,
-                'cloud_words' => (bool) ($status['diagnostics_upload']['cloud_words'] ?? false),
             ] : null,
             'wake_history_available' => is_array($history),
             'wake_history' => array_values(array_map(static fn (array $item): array =>

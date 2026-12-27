@@ -147,9 +147,8 @@
             <label class="field">Diagnose-Upload aktivieren <span><input id="diagnostics-enabled" type="checkbox"></span></label>
             <div id="training-option" hidden>
                 <label class="field">Weckworttraining <span><input id="diagnostics-training" type="checkbox"></span></label>
-                <small>Bestätigte und abgewiesene Prüfausschnitte als WAV nach Nextcloud laden. Bis zu 2,28 Sekunden, auch mit Hintergrundgesprächen.</small>
+                <small>Bei bestätigten und abgewiesenen Prüfungen lädt der ESP den kurzen Audioausschnitt und die von OpenAI verstandenen Worte nach Nextcloud hoch. Der Ausschnitt kann auch Hintergrundgespräche enthalten (bis zu 2,28 Sekunden).</small>
             </div>
-            <label class="field">Wortlaut der Weckwortprüfung hochladen <span><input id="diagnostics-words" type="checkbox"></span></label>
         </div>
         <p id="diagnostics-feedback" class="feedback" role="status"></p>
     </details>
@@ -404,8 +403,6 @@ function renderManagement(state) {
         el('training-option').hidden = typeof diagnostics.wake_training !== 'boolean';
         el('diagnostics-training').checked = diagnostics.wake_training === true;
         el('diagnostics-training').disabled = busy || (!diagnostics.active && !diagnostics.wake_training);
-        el('diagnostics-words').checked = diagnostics.cloud_words;
-        el('diagnostics-words').disabled = busy || !diagnostics.active;
     }
 }
 
@@ -499,7 +496,6 @@ el('diagnostics-link').addEventListener('submit', async event => {
 el('diagnostics-link-clear').addEventListener('click', () => diagnostics('address', {url:''}));
 el('diagnostics-enabled').addEventListener('change', event => diagnostics('enabled', {enabled:event.target.checked}));
 el('diagnostics-training').addEventListener('change', event => diagnostics('wake_training', {enabled:event.target.checked}));
-el('diagnostics-words').addEventListener('change', event => diagnostics('cloud_words', {enabled:event.target.checked}));
 
 function renderHistory(history, available) {
     if (!available) {
