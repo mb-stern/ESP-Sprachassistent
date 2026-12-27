@@ -371,7 +371,7 @@ async function request(action, data, feedback, key) {
         if (requestedFirmware && action === 'firmware' && data.operation === 'install') {
             requestedFirmware.accepted = true;
         }
-        resolveFirmwareInstall(state.update);
+        resolveFirmwareInstall(state.update, action === "state");
         renderSettings(state.settings);
         renderManagement(state);
         report(selected, state);
@@ -470,11 +470,11 @@ function updateSettingsButtons() {
     for (const {row, input} of settingsControls.values()) input.disabled = savingSettings || row.hidden;
 }
 
-function resolveFirmwareInstall(update) {
+function resolveFirmwareInstall(update, refreshed = false) {
     if (!requestedFirmware?.accepted) return;
     const {version, deadline} = requestedFirmware;
     let message;
-    if (update?.installed && update.boot_confirmed && !update.busy && (update.installed === version || Date.now() >= deadline)) {
+    if (update?.installed && update.boot_confirmed && !update.busy && (update.installed === version || refreshed || Date.now() >= deadline)) {
         message = update.installed === version
             ? version + ' installiert und Neustart bestätigt.'
             : version + ' wurde nicht installiert. Auf dem ESP läuft ' + update.installed + '.';
@@ -483,6 +483,7 @@ function resolveFirmwareInstall(update) {
     }
     if (!message) return;
     requestedFirmware = null;
+    if (results.get(selected)?.version === version) results.set(selected,{text:message});
     el('update-feedback').textContent = message;
     el('update-feedback').hidden = false;
 }
@@ -571,6 +572,7 @@ for (const [name, test] of [['regular', false], ['test', true]]) {
         if (!await firmware('install', {test, version:offer.available, sha256:offer.sha256})) {
             requestedFirmware = null;
             renderManagement(deviceState);
+            renderBatch();
         }
     });
 }
@@ -585,6 +587,7 @@ el('test-link-clear').addEventListener('click', () => firmware('address', {test:
 function refresh(force = false) {
     if (requestedFirmware && Date.now() >= requestedFirmware.deadline) {
         resolveFirmwareInstall(null);
+        renderBatch();
         if(deviceState) renderManagement(deviceState);
     }
     if (document.hidden || busy || savingSettings || (!force && Date.now() < nextRefresh)) return;
@@ -604,6 +607,7 @@ return {refresh, ready:()=>!managing && !requestedFirmware && !savingSettings,
         if (!reply) {
             requestedFirmware=null;
             renderManagement(deviceState);
+            renderBatch();
         }
         return reply;
     }
@@ -661,8 +665,9 @@ function report(key,state) {
         }));
     }
     const progress=results.get(key);
-    if(progress?.version && state?.update?.boot_confirmed && !state.update.busy && state.update.installed===progress.version)
-        results.set(key,{text:'Neustart bestätigt'});
+    if(progress?.version && state?.update?.boot_confirmed && !state.update.busy && state.update.installed)
+        results.set(key,{text:state.update.installed===progress.version?'Neustart bestätigt':
+            'Installation fehlgeschlagen · Erneut nach Updates suchen'});
     else if(progress?.version && Date.now()>progress.deadline)
         results.set(key,{text:'Neustart nicht bestätigt'});
     renderBatch();
@@ -684,7 +689,7 @@ function renderBatch() {
         const label=document.createElement('strong');
         label.textContent=(s?.name||d.name)+(u?.installed?' · '+u.installed:'');
         const message=results.get(d.key)?.text || (!s?'Nicht erreichbar':s.active?'Gespräch läuft':
-            u?.busy?'Update läuft …':!offer?.configured?'Kanal nicht eingerichtet':offer.message);
+            u?.busy?'Update läuft …':u && !u.boot_confirmed?'Warte auf Neustart':!offer?.configured?'Kanal nicht eingerichtet':offer.message);
         li.append(label,message||'');
         return li;
     }));

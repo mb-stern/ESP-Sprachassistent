@@ -44,7 +44,7 @@ Unter **OpenAI und MCP** hinterlegst du den OpenAI-Schlüssel und bei Bedarf die
 
 Unter **OpenAI und MCP** siehst du pro gekoppeltem ESP die Ergebnisse der Verbindungsprüfungen. Nach dem Übernehmen kannst du mit **Verbindungen prüfen** die hinterlegten Zugänge testen. Leere Schlüsselfelder behalten die am ESP gespeicherten Werte. Der ESP prüft MCP lesend. Die OpenAI-Schlüsselprüfung fragt ab Firmware 0.50.84 die Modellliste ohne Sprachaufnahme ab.
 
-In der **Gerätekonfiguration** eines gekoppelten ESP unter **Einstellungen von ESP übernehmen** den Quell-ESP wählen. Mit Modul 0.2.68, Ziel-Firmware 0.50.90 und Quell-Firmware ab 0.50.89 werden auch Sprachausgabe, OpenAI-Schlüssel, MCP-Einstellungen und die Nextcloud-Links für Test-OTA und Diagnose übernommen. Der Gerätename und der Raum stammen vom Ziel-ESP.
+Öffne in der Instanzkonfiguration den **Ziel-ESP**. Wähle bei **Einstellungen übernehmen von** einen anderen gekoppelten Lautsprecher und bestätige mit **Auf … übernehmen**. Der Kopiervorgang startet sofort. Name, Raum, Kopplung und zentrale Vorgaben bleiben erhalten. Das Sprachausgabeziel muss am Zielgerät verfügbar sein. Ohne zentral verwaltete Zugänge übernimmt der Ziel-ESP ab Firmware 0.50.90 auch OpenAI-Schlüssel, MCP-Zugang und Nextcloud-Links verschlüsselt vom Quell-ESP (ab 0.50.89). Sobald ein Zugang zentral verwaltet wird, bleiben alle Zugänge des Zielgeräts erhalten.
 
 ## Sprachausgabe ohne Musikzentrale
 

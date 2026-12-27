@@ -651,17 +651,21 @@ class ESPSprachassistent extends IPSModule
                 }
                 $sources = ($status['first_setup']['stage'] ?? 'complete') === 'complete' ? $this->SettingsSources() : [];
                 if ($sources !== []) {
-                    $fields[] = ['type' => 'Select', 'name' => 'SettingsSource', 'caption' => 'Einstellungen von ESP übernehmen',
+                    $fields[] = ['type' => 'Select', 'name' => 'SettingsSource', 'caption' => 'Einstellungen übernehmen von',
                         'options' => [['caption' => 'Bitte wählen', 'value' => 0], ...$sources], 'value' => 0];
-                    $fields[] = ['type' => 'Button', 'caption' => 'Einstellungen übernehmen',
-                        'onClick' => 'ESPVOICE_CopyDeviceSettings($id, (int) $SettingsSource);'];
+                    $fields[] = ['type'=>'Label','caption'=>'Name, Raum und zentrale Vorgaben bleiben erhalten. ' .
+                        ($this->ManagedAccess() || empty($status['first_setup']['supports_existing'])
+                            ? 'Die bisherigen Zugänge bleiben erhalten.'
+                            : 'OpenAI, MCP und Nextcloud-Zugänge werden mitkopiert.')];
+                    $fields[] = ['type' => 'Button', 'caption' => 'Auf ' . $this->DeviceTileName($status) . ' übernehmen',
+                        'onClick' => 'echo ESPVOICE_CopyDeviceSettings($id, (int) $SettingsSource);'];
                 }
                 $settings = $this->DeviceSettings($status);
                 foreach ($this->DefaultsForDevice() as $field=>$value) {
                     if (isset($settings[$field])) $settings[$field]['value'] = $value;
                 }
                 if ($fields) {
-                    $copy = ['type'=>'ExpansionPanel','caption'=>'Einstellungen kopieren','items'=>$fields];
+                    array_push($form['actions'], ...$fields);
                     $fields = [];
                 }
                 foreach (['speech_volume'=>'Sprachlautstärke am ESP', 'sonos_speech_volume'=>'Sprachlautstärke externe Geräte'] as $k=>$caption) {
@@ -688,7 +692,6 @@ class ESPSprachassistent extends IPSModule
                 if ($mute) $fields[] = ['type'=>'ExpansionPanel','caption'=>'Im Gespräch stumm','items'=>$mute];
                 if ($individual) $fields[] = ['type'=>'ExpansionPanel','caption'=>'Weitere Geräteeinstellungen','items'=>$individual];
                 $fields[] = ['type'=>'Label','name'=>'DeviceSettingsStatus','caption'=>''];
-                if (isset($copy)) $fields[] = $copy;
                 $form['actions'][] = ['type'=>'ExpansionPanel','caption'=>'Geräteeinstellungen','items'=>$fields];
                 $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'OpenAI und MCP', 'items' => [
                     ...$this->AccessStatusFields($status),
@@ -1225,7 +1228,7 @@ class ESPSprachassistent extends IPSModule
     {
         $sources = [];
         foreach ($this->FleetDevicesArray() as $row) {
-            if ($row['key'] !== $this->Key() && $this->At($row['key'], fn() => $this->HasConfirmedPairing()))
+            if ($row['key'] !== $this->Key() && $row['paired'] && $row['device'] !== $this->SetupDeviceIdentifier())
                 $sources[] = ['caption' => $row['name'], 'value' => $row['key']];
         }
         usort($sources, static fn (array $a, array $b): int => strnatcasecmp($a['caption'], $b['caption']));
@@ -1405,14 +1408,14 @@ class ESPSprachassistent extends IPSModule
         return [$status, 'Einstellungen und Zugangsdaten von «' . $sources[$source] . '» übernommen.'];
     }
 
-    public function CopyDeviceSettings(int $source): void
+    public function CopyDeviceSettings(int $source): string
     {
         try {
             [, $message] = $this->TransferSettingsFrom($source, $this->PairedStatus());
         } catch (RuntimeException $error) {
             $message = $error->getMessage();
         }
-        $this->DUpdateFormField('DeviceSettingsStatus', 'caption', $message);
+        return $message;
     }
 
     private function ApplySettingsFrom(int $source, array $status): array
