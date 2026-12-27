@@ -93,7 +93,7 @@ Die Kachel zeigt alle ESPs gleichzeitig. Auf schmalen Bildschirmen stehen die Ge
 
 Unter **Für alle ESPs** stehen Stimme, Gesprächsnachlauf, Standort und Zeitzone. Symcon übernimmt beim ersten Abgleich übereinstimmende Werte für diese Einstellungen, Websuche, Erinnerungen, Abstimmung der ESPs, Sprachprüfung und Musikzentrale als gemeinsame Vorgaben. Unterschiedliche Werte bleiben erhalten. Änderungen oben gelten für alle Geräte ausser den festgelegten Ausnahmen.
 
-Öffne die Zeile eines ESPs für Name, Raum, Ausgabe, Lautstärke und Empfindlichkeit. Unter **Ausnahmen für dieses Gerät** kannst du eine gemeinsame Einstellung ausnehmen. Nach dem Übernehmen erscheint ihr eigener Wert am Gerät. **Gemeinsame Vorgaben aufheben** gibt eine Einstellung wieder für alle Geräte einzeln frei.
+Öffne die Zeile eines ESPs für Name, Raum, Ausgabe, Lautstärke und Empfindlichkeit. Die gemeinsamen Werte sind vorausgefüllt. Überschreibe einen Wert und speichere, um ihn nur für diesen ESP zu ändern. **Für alle ESPs** zeigt die Abweichungen je Gerät. Unter **Ausnahmen für dieses Gerät** entfernst du das Häkchen, um wieder die gemeinsame Vorgabe zu übernehmen.
 
 In der Instanz gilt der normale Symcon-Speicherdialog. Der Entwurf verfällt nach 30 Minuten ohne Bearbeitung. Die HTML-Kachel hat einen eigenen Speichervorgang.
 
