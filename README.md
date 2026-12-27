@@ -36,7 +36,7 @@ Bei einer bestehenden Installation übernimmt die gekoppelte Instanz mit der kle
 
 Jeder ESP behält seine Einstellungen, seine Zugangsdaten und seinen Webhook. Erst nach Prüfung der Gerätekennung, der authentifizierten Verbindung, der übernommenen Daten und des Webhooks wird die alte Instanz entfernt. Bei nicht erreichbaren Geräten wird die Prüfung wiederholt. Instanzen mit Kindern, Links oder registrierten Referenzen bleiben nach der Übernahme als inaktive Objekte erhalten.
 
-Für eine neue Installation nach der WLAN-Einrichtung den ersten ESP über **Discovery-Instanzen** anlegen. In der gemeinsamen Instanz **ESP hinzufügen → Im Netzwerk suchen** öffnen, neue Geräte anhaken und mit Symcon übernehmen. Neu gekoppelte ESPs erhalten die gemeinsamen Zugänge. Symcon startet die Kopplung nach dem Anlegen oder nach dem Übernehmen einer manuell eingetragenen ESP-Adresse. Symcon ermittelt seine lokale Adresse, richtet den Webhook ein und zeigt den Kopplungsstatus in der Instanz. Ist am ESP ein Web-Passwort gesetzt, dieses in der Instanz eintragen und übernehmen.
+Für eine neue Installation nach der WLAN-Einrichtung den ersten ESP über **Discovery-Instanzen** anlegen. In der gemeinsamen Instanz oben **ESP suchen** wählen, neue Geräte anhaken und mit Symcon übernehmen. Neu gekoppelte ESPs erhalten die gemeinsamen Zugänge. Symcon startet die Kopplung nach dem Anlegen oder nach dem Übernehmen einer manuell eingetragenen ESP-Adresse. Symcon ermittelt seine lokale Adresse, richtet den Webhook ein und zeigt den Kopplungsstatus in der Instanz. Ist am ESP ein Web-Passwort gesetzt, dieses in der Instanz eintragen und übernehmen.
 
 ### OpenAI und Haussteuerung
 

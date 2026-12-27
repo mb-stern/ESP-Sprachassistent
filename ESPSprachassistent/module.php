@@ -2250,8 +2250,9 @@ class ESPSprachassistent extends IPSModule
         $items = [];
         if ($this->FleetRole() === $this->InstanceID) {
             $results = json_decode($this->GetBuffer('SearchResults'), true) ?: [];
-            $add = [['type'=>'Button','caption'=>'Im Netzwerk suchen',
-                'onClick'=>'echo ESPVOICE_FindDevices($id);']];
+            $items[] = ['type'=>'Button','caption'=>'ESP suchen',
+                'onClick'=>'echo ESPVOICE_FindDevices($id);'];
+            $add = [];
             if ($results) $add[] = ['type'=>'Label','caption'=>'Neue ESPs anhaken und mit Symcon übernehmen. Sie erhalten auch die gemeinsamen Zugänge.'];
             foreach ($results as $mac => $result) {
                 if (!preg_match('/^[a-f0-9]{12}$/D', (string)$mac)) continue;
@@ -2261,7 +2262,7 @@ class ESPSprachassistent extends IPSModule
                     ['type'=>'PasswordTextBox','name'=>$prefix . '_password','caption'=>'Web-Passwort (falls gesetzt)']
                 ]];
             }
-            $items[] = ['type'=>'ExpansionPanel','caption'=>'ESP hinzufügen','expanded'=>!!$results,'items'=>$add];
+            if ($add) $items[] = ['type'=>'ExpansionPanel','caption'=>'ESP hinzufügen','expanded'=>true,'items'=>$add];
         }
         $panels = [];
         foreach ($this->ActiveKeys() as $key) {
@@ -2311,7 +2312,7 @@ class ESPSprachassistent extends IPSModule
                 'items'=>$controls];
         }
         $shared = $this->SharedForm($panels);
-        $configuration = [...$shared, ...array_values($panels), ...$items];
+        $configuration = [...$items, ...$shared, ...array_values($panels)];
         $this->BindForm($configuration);
         array_unshift($form['elements'], ['type'=>'ValidationTextBox','name'=>'FormRevision','visible'=>false]);
         if ($this->GetBuffer('FormFeedback') !== '') $form['elements'][] = ['type'=>'Label','caption'=>$this->GetBuffer('FormFeedback')];
@@ -2705,10 +2706,12 @@ class ESPSprachassistent extends IPSModule
             $actual[$id] = $this->At($id, fn() => json_decode($this->DGetBuffer('CommonFields'), true) ?: []);
         }
         $items = [['type'=>'Label','caption'=>'Änderungen gelten für alle ESPs ausser den festgelegten Ausnahmen. Unveränderte Werte bleiben erhalten.']];
+        // Each setting creates a value, a reset option and one exception per ESP.
+        $basic = ['voice','idle_seconds','location','timezone'];
         $groups = [
-            'Grundwerte'=>['voice','idle_seconds','location','timezone'],
-            'Sprachassistent'=>['web_search','auto_memory','coordinate','noise_guard_mode'],
-            'Ton und Weckwort'=>['volume','gain','automatic_gain','enabled','coordinate','wake_tone','noise_guard_mode']
+            'Grundwerte'=>$basic,
+            'Sprachassistent'=>array_diff(self::DEFAULT_SHARED, $basic),
+            'Ton und Weckwort'=>array_diff(self::COMMON, self::DEFAULT_SHARED)
         ];
         foreach ($groups as $title=>$keys) {
             $rows = [];
