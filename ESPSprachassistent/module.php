@@ -960,15 +960,17 @@ class ESPSprachassistent extends IPSModule
                 'value' => (string) ($upload['url'] ?? '')],
             ['type' => 'CheckBox', 'name' => 'DiagnosticsEnabled', 'caption' => 'Diagnose-Upload aktivieren',
                 'value' => (bool) ($upload['enabled'] ?? false)],
+            ['type' => 'CheckBox', 'name' => 'DiagnosticsTraining', 'caption' => 'Weckworttraining · bestätigte und abgewiesene WAV-Ausschnitte hochladen (bis 2,28 s, auch Hintergrundgespräche)',
+                'visible' => isset($upload['wake_training']), 'value' => (bool) ($upload['wake_training'] ?? false)],
             ['type' => 'CheckBox', 'name' => 'DiagnosticsCloudWords', 'caption' => 'Wortlaut der OpenAI-Weckwortprüfung hochladen',
                 'value' => (bool) ($upload['cloud_words'] ?? false), 'enabled' => (bool) ($upload['active'] ?? false)],
             ['type' => 'Button', 'caption' => 'Diagnose-Einstellungen übernehmen',
-                'onClick' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled, $DiagnosticsCloudWords ?? null);'],
+                'onClick' => 'ESPVOICE_SaveDiagnosticsUpload($id, $DiagnosticsAddress, $DiagnosticsEnabled, $DiagnosticsCloudWords ?? null, $DiagnosticsTraining ?? null);'],
             ['type' => 'Label', 'name' => 'DiagnosticsUploadStatus', 'caption' => ''],
         ]];
     }
 
-    public function SaveDiagnosticsUpload(string $url, bool $enabled, ?bool $cloudWords = null): void
+    public function SaveDiagnosticsUpload(string $url, bool $enabled, ?bool $cloudWords = null, ?bool $training = null): void
     {
         $status = [];
         try {
@@ -980,12 +982,16 @@ class ESPSprachassistent extends IPSModule
             if ($cloudWords !== null && $cloudWords !== ($status['cloud_words'] ?? false)) {
                 $status = $this->Api('/api/wake-diag', ['action' => 'configure_cloud_words', 'enabled' => $cloudWords], 5) + $status;
             }
+            if ($training !== null && isset($status['wake_training']) && $training !== $status['wake_training']) {
+                $status = $this->Api('/api/wake-diag', ['action' => 'configure_wake_training', 'enabled' => $training], 5) + $status;
+            }
             $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url'] ?? $url);
             $this->UpdateFormField('DiagnosticsCloudWords', 'enabled', (bool) ($status['active'] ?? false));
             $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $enabled ? 'Diagnose-Upload aktiv.' : 'Diagnose-Upload aus.');
         } catch (RuntimeException $error) {
             if (isset($status['url'])) $this->UpdateFormField('DiagnosticsAddress', 'value', $status['url']);
             if (isset($status['enabled'])) $this->UpdateFormField('DiagnosticsEnabled', 'value', $status['enabled']);
+            if (isset($status['wake_training'])) $this->UpdateFormField('DiagnosticsTraining', 'value', $status['wake_training']);
             if (isset($status['cloud_words'])) $this->UpdateFormField('DiagnosticsCloudWords', 'value', $status['cloud_words']);
             $this->UpdateFormField('DiagnosticsUploadStatus', 'caption', $error->getMessage());
         }
@@ -1535,12 +1541,7 @@ class ESPSprachassistent extends IPSModule
             function_exists('IPS_IsAdministrator') && IPS_IsAdministrator();
         $message = '';
         $action = $request['action'] ?? '';
-        if ($action === 'mark_wake') {
-            $id = $request['id'] ?? null;
-            if (!is_int($id) || $id < 1) throw new RuntimeException('Ungültige Weckwortprüfung.');
-            $this->Api('/api/wake', ['confirm_cloud_wake' => $id], 5);
-            $status = $this->PairedStatus();
-        } elseif ($action === 'save') {
+        if ($action === 'save') {
             $fields = $this->DeviceSettings($status);
             $changes = $request['changes'] ?? null;
             if (!is_array($changes) || $changes === [] || array_diff_key($changes, $fields) !== []) {
@@ -1589,6 +1590,7 @@ class ESPSprachassistent extends IPSModule
                     'enabled' => $url !== '' && (bool) ($upload['enabled'] ?? false)],
                 'enabled' => ['action' => 'configure_upload', 'url' => (string) ($upload['url'] ?? ''),
                     'enabled' => self::TileToggle($request)],
+                'wake_training' => ['action' => 'configure_wake_training', 'enabled' => self::TileToggle($request)],
                 'cloud_words' => ['action' => 'configure_cloud_words', 'enabled' => self::TileToggle($request)],
                 default => throw new RuntimeException('Unbekannte Diagnose-Einstellung.'),
             };
@@ -1626,11 +1628,12 @@ class ESPSprachassistent extends IPSModule
                 'configured' => !empty($status['diagnostics_upload']['url']),
                 'enabled' => (bool) ($status['diagnostics_upload']['enabled'] ?? false),
                 'active' => (bool) ($status['diagnostics_upload']['active'] ?? false),
+                'wake_training' => $status['diagnostics_upload']['wake_training'] ?? null,
                 'cloud_words' => (bool) ($status['diagnostics_upload']['cloud_words'] ?? false),
             ] : null,
             'wake_history_available' => is_array($history),
             'wake_history' => array_values(array_map(static fn (array $item): array =>
-                array_intersect_key($item, array_flip(['id', 'epoch', 'state', 'text', 'user_confirmed'])),
+                array_intersect_key($item, array_flip(['id', 'epoch', 'state', 'text'])),
                 array_filter(array_slice(is_array($history) ? $history : [], 0, 16), 'is_array'))),
         ];
     }

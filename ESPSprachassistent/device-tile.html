@@ -145,6 +145,10 @@
                 </div>
             </form>
             <label class="field">Diagnose-Upload aktivieren <span><input id="diagnostics-enabled" type="checkbox"></span></label>
+            <div id="training-option" hidden>
+                <label class="field">Weckworttraining <span><input id="diagnostics-training" type="checkbox"></span></label>
+                <small>Bestätigte und abgewiesene Prüfausschnitte als WAV nach Nextcloud laden. Bis zu 2,28 Sekunden, auch mit Hintergrundgesprächen.</small>
+            </div>
             <label class="field">Wortlaut der Weckwortprüfung hochladen <span><input id="diagnostics-words" type="checkbox"></span></label>
         </div>
         <p id="diagnostics-feedback" class="feedback" role="status"></p>
@@ -397,6 +401,9 @@ function renderManagement(state) {
         for (const control of el('diagnostics-link').elements) control.disabled = busy;
         el('diagnostics-enabled').checked = diagnostics.enabled;
         el('diagnostics-enabled').disabled = busy || !diagnostics.configured;
+        el('training-option').hidden = typeof diagnostics.wake_training !== 'boolean';
+        el('diagnostics-training').checked = diagnostics.wake_training === true;
+        el('diagnostics-training').disabled = busy || (!diagnostics.active && !diagnostics.wake_training);
         el('diagnostics-words').checked = diagnostics.cloud_words;
         el('diagnostics-words').disabled = busy || !diagnostics.active;
     }
@@ -491,6 +498,7 @@ el('diagnostics-link').addEventListener('submit', async event => {
 });
 el('diagnostics-link-clear').addEventListener('click', () => diagnostics('address', {url:''}));
 el('diagnostics-enabled').addEventListener('change', event => diagnostics('enabled', {enabled:event.target.checked}));
+el('diagnostics-training').addEventListener('change', event => diagnostics('wake_training', {enabled:event.target.checked}));
 el('diagnostics-words').addEventListener('change', event => diagnostics('cloud_words', {enabled:event.target.checked}));
 
 function renderHistory(history, available) {
@@ -513,18 +521,8 @@ function renderHistory(history, available) {
         words.className = 'words';
         words.textContent = item.text || '—';
         const verdict = document.createElement('span');
-        verdict.textContent = item.user_confirmed ? 'Als Weckwort markiert' : (verdicts[item.state] || '—');
+        verdict.textContent = verdicts[item.state] || '—';
         row.append(when, words, verdict);
-        if (item.state === 'rejected' && !item.user_confirmed && Number.isInteger(item.id)) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = 'War ein Weckwort';
-            button.addEventListener('click', async () => {
-                button.disabled = true;
-                try { await run('mark_wake', {id: item.id}); } finally { button.disabled = false; }
-            });
-            row.append(button);
-        }
         return row;
     }));
 }
