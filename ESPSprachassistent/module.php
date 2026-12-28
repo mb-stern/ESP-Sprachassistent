@@ -664,7 +664,8 @@ class ESPSprachassistent extends IPSModule
                 }
                 $settings = $this->DeviceSettings($status);
                 foreach ($this->DefaultsForDevice() as $field=>$value) {
-                    if (isset($settings[$field])) $settings[$field]['value'] = $value;
+                    // Show the actual wake threshold until the ESP confirms the shared value.
+                    if ($field !== 'sensitivity' && isset($settings[$field])) $settings[$field]['value'] = $value;
                 }
                 if ($fields) {
                     array_push($form['actions'], ...$fields);
@@ -2531,6 +2532,7 @@ class ESPSprachassistent extends IPSModule
                     if ($fields[$name]['maximum'] === 418 || isset($rules[$name]['scale'])) $next['scale'] = 2;
                     if (($rules[$name]['value'] ?? null) === $entry['value'] && isset($rules[$name]['pending'])) {
                         $next['pending'] = array_values(array_diff($rules[$name]['pending'], $except));
+                        if ($next['pending'] && isset($rules[$name]['legacyPercent'])) $next['legacyPercent'] = $rules[$name]['legacyPercent'];
                     }
                 }
                 $rules[$name] = $next;
@@ -2566,8 +2568,18 @@ class ESPSprachassistent extends IPSModule
         $this->SetTimerInterval('MusicTile', 250);
     }
 
-    // Under ESPShared. The ESP knows which verification mode was in use
-    // before OTA. Never send the old percentage back to an upgraded ESP.
+    // Match firmware wake_scale_migrate. An older synchronizer can have
+    // written the raw percentage back before this module sees the new ESP.
+    private static function MigratedWakeStep(int $old, array $wake): int
+    {
+        $actual = (int)$wake['sensitivity'];
+        if ($actual !== $old || !isset($wake['noise_guard_mode'])) return $actual;
+        $effective = min(100, $old + ($wake['noise_guard_mode'] === 4 ? 10 : 0));
+        $units = 9600 + (60 - $effective) * ($effective < 60 ? 1 : 20);
+        return 4699 - intdiv($units * 4864 + 9999, 10000);
+    }
+
+    // Under ESPShared. Never reinterpret an explicitly saved linear step.
     private function AdoptWakeScale(array $wake): void
     {
         if (!isset($wake['sensitivity'])) return;
@@ -2580,14 +2592,16 @@ class ESPSprachassistent extends IPSModule
         if (!isset($rule['scale'])) {
             $rule['scale'] = 2;
             $rule['pending'] = array_values(array_diff($this->ActiveKeys(), $rule['except'], [$id]));
-            $rule['value'] = $wake['sensitivity'];
+            $rule['legacyPercent'] = $rule['value'];
+            $rule['value'] = self::MigratedWakeStep($rule['legacyPercent'], $wake);
         } elseif (in_array($id, $rule['pending'] ?? [], true)) {
             $rule['pending'] = array_values(array_diff($rule['pending'], [$id]));
-            if ($rule['value'] !== $wake['sensitivity']) $rule['except'][] = $id;
+            $step = isset($rule['legacyPercent']) ? self::MigratedWakeStep($rule['legacyPercent'], $wake) : $wake['sensitivity'];
+            if ($rule['value'] !== $step) $rule['except'][] = $id;
         } else {
             return;
         }
-        if (!$rule['pending']) unset($rule['pending']);
+        if (!$rule['pending']) unset($rule['pending'], $rule['legacyPercent']);
         $this->WriteAttributeString('SharedSettings', json_encode($rules, JSON_THROW_ON_ERROR));
     }
 
