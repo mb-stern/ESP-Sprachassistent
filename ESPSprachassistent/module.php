@@ -593,6 +593,22 @@ class ESPSprachassistent extends IPSModule
         return 'data:application/zip;base64,' . base64_encode($archive);
     }
 
+    private const SETTING_GROUPS = [
+        'Sprachassistent'=>['voice','idle_seconds','location','timezone','web_search','auto_memory'],
+        'Ton und Weckwort'=>['volume','speech_volume','sonos_speech_volume','gain','automatic_gain',
+            'enabled','coordinate','sensitivity','wake_tone','verify_local','noise_guard_mode']
+    ];
+
+    private static function ConfigurationPanels(array $sections): array
+    {
+        $items = [];
+        foreach (['OpenAI','MCP','Sprachassistent','Ton und Weckwort','Musikzentrale','Nextcloud'] as $title) {
+            if (empty($sections[$title])) continue;
+            $items[] = ['type'=>'ExpansionPanel','caption'=>$title,'expanded'=>false,'items'=>$sections[$title]];
+        }
+        return $items;
+    }
+
     private function OneForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 16, JSON_THROW_ON_ERROR);
@@ -669,7 +685,7 @@ class ESPSprachassistent extends IPSModule
                     if ($field !== 'sensitivity' && isset($settings[$field])) $settings[$field]['value'] = $value;
                 }
                 if ($fields) {
-                    array_push($form['actions'], ...$fields);
+                    $form['actions'][] = ['type'=>'ExpansionPanel','caption'=>'Einstellungen übernehmen','items'=>$fields];
                     $fields = [];
                 }
                 foreach (['speech_volume'=>'Sprachlautstärke am ESP', 'sonos_speech_volume'=>'Sprachlautstärke externe Geräte'] as $k=>$caption) {
@@ -678,42 +694,39 @@ class ESPSprachassistent extends IPSModule
                         unset($settings[$k]['visible']);
                     }
                 }
-                $basic = array_flip(['device_name','room','voice_output','volume','speech_volume','sonos_speech_volume','sensitivity']);
-                $fields = [];
-                foreach ($basic as $name=>$_) if (isset($settings[$name])) $fields[] = $settings[$name];
-                $individual = $mute = $sharedFields = [];
-                foreach (array_diff_key($settings, $basic) as $k=>$setting) {
-                    if ($k === 'verify_local') continue;
-                    if (str_starts_with($k, 'mute_')) $mute[] = $setting;
-                    elseif (in_array($k, self::DEFAULT_SHARED, true)) $sharedFields[] = $setting;
-                    else $individual[] = $setting;
+                [$openai, $mcp] = $this->AccessStatusFields($status);
+                $sections = [
+                    'OpenAI'=>[$openai,
+                        ['type'=>'PasswordTextBox','name'=>'OpenAIInput','caption'=>'Neuer OpenAI-Schlüssel'],
+                        ['type'=>'Label','caption'=>'Leer lassen, um den gespeicherten Schlüssel zu behalten.']],
+                    'MCP'=>[$mcp,
+                        ['type'=>'ValidationTextBox','name'=>'MCPAddressInput','caption'=>'MCP-Adresse',
+                            'value'=>(string) ($status['symcon']['endpoint'] ?? '')],
+                        ['type'=>'PasswordTextBox','name'=>'MCPTokenInput','caption'=>'Neuer MCP-Token'],
+                        ['type'=>'Button','caption'=>'OpenAI und MCP prüfen','onClick'=>'ESPVOICE_SaveAndCheckAccess($id, "", "", "");'],
+                        ['type'=>'Label','name'=>'AccessFeedback','caption'=>'']]
+                ];
+                foreach (self::SETTING_GROUPS as $title=>$keys) {
+                    $extra = $title === 'Sprachassistent' ? ['device_name','room'] : ['voice_output'];
+                    foreach ([...$extra, ...$keys] as $name) {
+                        if (isset($settings[$name])) $sections[$title][] = $settings[$name];
+                    }
                 }
-                if (isset($settings['verify_local'])) {
-                    $fields[] = $settings['verify_local'];
-                    $fields[] = ['type'=>'Label','caption'=>'Filtert vor der Sprachprüfung. Bei Sprachprüfung «Aus» startet ein Treffer direkt das Gespräch.'];
-                }
-                if ($sharedFields) $fields[] = ['type'=>'ExpansionPanel','caption'=>'Gemeinsame Werte anpassen','expanded'=>false,'items'=>$sharedFields];
-                if ($mute) $fields[] = ['type'=>'ExpansionPanel','caption'=>'Im Gespräch stumm','items'=>$mute];
-                if ($individual) $fields[] = ['type'=>'ExpansionPanel','caption'=>'Weitere Geräteeinstellungen','items'=>$individual];
-                $fields[] = ['type'=>'Label','name'=>'DeviceSettingsStatus','caption'=>''];
-                $form['actions'][] = ['type'=>'ExpansionPanel','caption'=>'Geräteeinstellungen','items'=>$fields];
-                $form['actions'][] = ['type' => 'ExpansionPanel', 'caption' => 'OpenAI und MCP', 'items' => [
-                    ...$this->AccessStatusFields($status),
-                    ['type' => 'PasswordTextBox', 'name' => 'OpenAIInput', 'caption' => 'Neuer OpenAI-Schlüssel'],
-                    ['type' => 'ValidationTextBox', 'name' => 'MCPAddressInput', 'caption' => 'MCP-Adresse',
-                        'value' => (string) ($status['symcon']['endpoint'] ?? '')],
-                    ['type' => 'PasswordTextBox', 'name' => 'MCPTokenInput', 'caption' => 'Neuer MCP-Token'],
-                    ['type' => 'Label', 'caption' => 'Leere Schlüsselfelder behalten die am ESP gespeicherten Werte.'],
-                    ['type'=>'Button','caption'=>'Verbindungen prüfen',
-                        'onClick'=>'ESPVOICE_SaveAndCheckAccess($id, "", "", "");'],
-                    ['type' => 'Label', 'name' => 'AccessFeedback', 'caption' => ''],
-                ]];
+                $mute = array_filter($settings, static fn($k)=>str_starts_with($k, 'mute_'), ARRAY_FILTER_USE_KEY);
+                if ($mute) $sections['Ton und Weckwort'][] = ['type'=>'ExpansionPanel','caption'=>'Im Gespräch stumm','items'=>array_values($mute)];
+                $sections['Ton und Weckwort'][] = ['type'=>'Label','name'=>'DeviceSettingsStatus','caption'=>''];
                 if (isset($status['update'])) {
                     $form['actions'][] = $this->FirmwareForm($status);
+                    if (isset($status['update']['test'])) {
+                        $sections['Nextcloud'][] = ['type'=>'ValidationTextBox','name'=>'TestFirmwareAddress',
+                            'caption'=>'Nextcloud · Testfirmware (Freigabelink oder HTTPS-Adresse zu ota-test.json)',
+                            'value'=>(string) ($status['update']['test']['url'] ?? '')];
+                    }
                 }
                 if (isset($status['diagnostics_upload'])) {
-                    $form['actions'][] = $this->DiagnosticsForm($status['diagnostics_upload']);
+                    $sections['Nextcloud'] = [...($sections['Nextcloud'] ?? []), ...$this->DiagnosticsForm($status['diagnostics_upload'])['items']];
                 }
+                $form['sections'] = $sections;
             }
         } catch (RuntimeException $error) {
             $form['actions'][0]['visible'] = $this->HasConfirmedPairing() ||
@@ -857,11 +870,8 @@ class ESPSprachassistent extends IPSModule
             $name = $test ? 'TestFirmware' : 'Firmware';
             $channel = $test ? $update['test'] : $update;
             $this->RememberFirmwareOffer($test, $channel);
-            if ($test) {
-                $fields = [['type' => 'ValidationTextBox', 'name' => 'TestFirmwareAddress',
-                    'caption' => 'Nextcloud-Freigabelink oder HTTPS-Adresse zu ota-test.json (optional)',
-                    'value' => (string) ($channel['url'] ?? '')]];
-            } else {
+            $fields = [];
+            if (!$test) {
                 $fields = [['type' => 'CheckBox', 'name' => 'AutoFirmware', 'caption' => 'Reguläre Updates automatisch installieren',
                     'value' => (bool) ($update['auto_install'] ?? false)]];
             }
@@ -2352,20 +2362,25 @@ class ESPSprachassistent extends IPSModule
             $support = array_pop($deviceForm['actions']);
             $download = array_pop($deviceForm['actions']);
             $controls = [];
+            $sections = $deviceForm['sections'] ?? [];
             if ($key !== $this->InstanceID) {
                 $device = $this->Members()[$key];
                 $controls[] = ['type' => 'ExpansionPanel', 'caption' => 'Verbindung',
                     'expanded'=>$this->At($key, fn() => !$this->HasConfirmedPairing()), 'items' => [
                     ['type'=>'ValidationTextBox','name'=>'MemberIP','caption'=>'Lokale Adresse des ESP-Lautsprechers','value'=>$device['Address']],
                     ['type'=>'PasswordTextBox','name'=>'MemberPassword','caption'=>'Neues Web-Passwort (leer behält das bisherige)'],
+                ]];
+                $sections['Musikzentrale'] = [
                     ['type'=>'Select','name'=>'MemberCentre','caption'=>'Musikzentrale (optional)','value'=>$this->At($key, fn() => $this->SharedCentre()) ?? $device['MusicCentreID'],
                         'options'=>$this->At($key, fn() => $this->CentreOptions())]
-                ]];
+                ];
             }
             $controls = array_merge($deviceForm['actions'], $controls);
+            $controls['sections'] = $sections;
             $managed = $this->At($key, fn() => $this->ManagedAccess());
             if ($managed) {
-                $this->PrefillManagedInputs($controls, $managed);
+                foreach ($controls['sections'] as &$section) $this->PrefillManagedInputs($section, $managed);
+                unset($section);
                 array_unshift($controls, ['type'=>'Label','caption'=>'Zentral verwaltet · ' .
                     implode(', ', array_intersect_key(self::SERVICES, $managed))]);
             }
@@ -2378,15 +2393,29 @@ class ESPSprachassistent extends IPSModule
                     $v = $m[1] . 'ESPVOICE_DeviceFormAction($id, ' . $key . ', "' . $m[2] . '", json_encode([' . ($m[3] ?? '') . ']));';
                 }
             });
+            $sections = $controls['sections'];
+            unset($controls['sections']);
             // Keep the original instance property names for the first ESP.
             if ($key === $this->InstanceID) {
                 $connection = $deviceForm['elements'];
                 if ($this->HasConfirmedPairing()) {
                     $connection = array_values(array_filter($connection, static fn($field) => $field['type'] !== 'Label'));
                 }
+                foreach ($connection as $index=>$field) {
+                    if (($field['name'] ?? '') !== 'MusicCentreID') continue;
+                    $sections['Musikzentrale'] = [$field];
+                    unset($connection[$index]);
+                }
+                $connection = array_values($connection);
                 $controls[] = ['type'=>'ExpansionPanel','caption'=>'Verbindung',
                     'expanded'=>!$this->HasConfirmedPairing(),'items'=>$connection];
             }
+            $header = $extras = [];
+            foreach ($controls as $control) {
+                if ($control['type'] === 'ExpansionPanel') $extras[] = $control;
+                else $header[] = $control;
+            }
+            $controls = [...$header, ...self::ConfigurationPanels($sections), ...$extras];
             $panels[$key] = ['type'=>'ExpansionPanel','name'=>'ESP' . $key . '_Overview',
                 'expanded'=>$this->At($key, fn() => !$this->HasConfirmedPairing()),
                 'caption'=>$this->At($key, fn() => $this->DGetBuffer('Overview') ?:
@@ -2917,11 +2946,7 @@ class ESPSprachassistent extends IPSModule
             $actual[$id] = $this->At($id, fn() => json_decode($this->DGetBuffer('CommonFields'), true) ?: []);
         }
         $items = [['type'=>'Label','caption'=>'Änderungen gelten für alle ESPs. Ausnahmen legst du beim jeweiligen Gerät fest.']];
-        $groups = [
-            'Sprachassistent'=>['voice','idle_seconds','location','timezone','web_search','auto_memory'],
-            'Ton und Weckwort'=>['volume','speech_volume','sonos_speech_volume','gain','automatic_gain',
-                'enabled','coordinate','sensitivity','wake_tone','verify_local','noise_guard_mode']
-        ];
+        $groups = self::SETTING_GROUPS;
         foreach ($groups as $title=>$keys) {
             $rows = [];
             foreach ($keys as $name) {
@@ -3004,10 +3029,7 @@ class ESPSprachassistent extends IPSModule
             $sections[$title] = [...($sections[$title] ?? []), ...$edits];
             $this->ExceptionFields($exceptions, $devices, $prefix, $caption, $rule);
         }
-        foreach (['OpenAI','MCP','Sprachassistent','Ton und Weckwort','Musikzentrale','Nextcloud'] as $title) {
-            if (empty($sections[$title])) continue;
-            $items[] = ['type'=>'ExpansionPanel','caption'=>$title,'expanded'=>false,'items'=>$sections[$title]];
-        }
+        array_push($items, ...self::ConfigurationPanels($sections));
         if ($different) $items[] = ['type'=>'ExpansionPanel','caption'=>'Unterschiedliche Einstellungen je ESP','expanded'=>false,'items'=>$different];
         foreach ($devices as $device) {
             $id = $device['key'];
