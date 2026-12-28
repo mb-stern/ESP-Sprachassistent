@@ -57,7 +57,7 @@
         }
         [hidden] { display: none !important; }
         #localStats:not(:empty) {margin:.5rem 0;font-size:.9em;line-height:1.5}
-        #history {max-height:26rem;overflow:auto}
+        #history {max-height:max(10rem,calc(100vh - var(--history-offset, 0px) - 2.45rem - 1px));overflow:auto}
         #history li {display:grid;grid-template-columns:5rem minmax(7rem,1fr) minmax(7rem,2fr) minmax(5rem,1fr);overflow-wrap:anywhere}
         #history time {font-variant-numeric:tabular-nums}
         #history .accepted {color:var(--tile-accent)}
@@ -178,6 +178,17 @@ const pending = new Map();
 const session = Math.random().toString(36).slice(2);
 let sequence = 0;
 const byId = id => document.getElementById(id);
+function fitHistory() {
+    const list = byId('history');
+    if (!byId('recent').open) return;
+    const offset = Math.ceil(list.getBoundingClientRect().top + window.scrollY);
+    list.style.setProperty('--history-offset', offset + 'px');
+}
+const layoutObserver = new ResizeObserver(fitHistory);
+for (const id of ['common','esp-config','fleet-update','localStats','empty']) layoutObserver.observe(byId(id));
+byId('recent').addEventListener('toggle', fitHistory);
+window.addEventListener('resize', fitHistory);
+fitHistory();
 const panels = new Map();
 const sharedDraft = new Map();
 let snapshot, commonSignature = '', saving = false;

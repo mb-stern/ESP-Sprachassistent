@@ -551,7 +551,9 @@ class ESPSprachassistent extends IPSModule
         $add('automatic_gain', 'Automatische Mikrofonverstärkung', $status['microphone']['automatic'] ?? null);
         $add('enabled', 'Aktivierungswort einschalten', $status['wake']['enabled'] ?? null);
         $add('coordinate', 'Mit anderen ESP-Lautsprechern abstimmen', $status['wake']['coordinate'] ?? null);
-        $add('sensitivity', 'Empfindlichkeit des Aktivierungsworts', $status['wake']['sensitivity'] ?? null, $number(100, '%'));
+        $linear = ($status['wake']['sensitivity_scale'] ?? 1) === 2;
+        $add('sensitivity', $linear ? 'Weckwortempfindlichkeit (Stufe 0–418)' : 'Empfindlichkeit des Aktivierungsworts',
+            $status['wake']['sensitivity'] ?? null, $linear ? $number(418, '') : $number(100, '%'));
         $add('wake_tone', 'Quittierton', $status['wake']['wake_tone'] ?? null);
         $add('verify_local', 'Zweite lokale KI-Prüfung (Test)', $status['wake']['verify_local'] ?? null);
         $add('noise_guard_mode', 'Sprachprüfung', $status['wake']['noise_guard_mode'] ?? null, $choices([0 => 'Aus', 4 => 'OpenAI']));
@@ -2473,6 +2475,7 @@ class ESPSprachassistent extends IPSModule
     {
         $values = [];
         foreach ($this->Rules() as $field => $rule) {
+            if ($field === 'sensitivity' && isset($rule['scale']) && $this->DGetBuffer('WakeScale') !== '2') continue;
             if ($field !== 'centre' && !in_array($this->Key(), $rule['except'], true)) $values[$field] = $rule['value'];
         }
         return $values;
@@ -2482,7 +2485,9 @@ class ESPSprachassistent extends IPSModule
     {
         $fields = [];
         foreach ($this->ActiveKeys() as $id) {
-            $fields += $this->At($id, fn() => json_decode($this->DGetBuffer('CommonFields'), true) ?: []);
+            $device = $this->At($id, fn() => json_decode($this->DGetBuffer('CommonFields'), true) ?: []);
+            $fields += $device;
+            if (($device['sensitivity']['maximum'] ?? 0) === 418) $fields['sensitivity'] = $device['sensitivity'];
         }
         return $fields;
     }
@@ -2521,7 +2526,14 @@ class ESPSprachassistent extends IPSModule
                 if (!is_array($except)) return 'Ungültige Ausnahmen.';
                 foreach ($except as $id) if (!in_array($id, $this->ActiveKeys(), true)) return 'Unbekannter ESP.';
                 $this->ValidateChanges([$name => $entry['value'] ?? null], $fields);
-                $rules[$name] = ['value'=>$entry['value'], 'except'=>array_values(array_unique($except))];
+                $next = ['value'=>$entry['value'], 'except'=>array_values(array_unique($except))];
+                if ($name === 'sensitivity') {
+                    if ($fields[$name]['maximum'] === 418 || isset($rules[$name]['scale'])) $next['scale'] = 2;
+                    if (($rules[$name]['value'] ?? null) === $entry['value'] && isset($rules[$name]['pending'])) {
+                        $next['pending'] = array_values(array_diff($rules[$name]['pending'], $except));
+                    }
+                }
+                $rules[$name] = $next;
             }
             $access = $this->AccessRules();
             foreach ($services as $service=>$entry) {
@@ -2554,6 +2566,31 @@ class ESPSprachassistent extends IPSModule
         $this->SetTimerInterval('MusicTile', 250);
     }
 
+    // Under ESPShared. The ESP knows which verification mode was in use
+    // before OTA. Never send the old percentage back to an upgraded ESP.
+    private function AdoptWakeScale(array $wake): void
+    {
+        if (!isset($wake['sensitivity'])) return;
+        $modern = ($wake['sensitivity_scale'] ?? 1) === 2;
+        $this->DSetBuffer('WakeScale', $modern ? '2' : '1');
+        $rules = $this->Rules();
+        $id = $this->Key();
+        if (!$modern || !isset($rules['sensitivity']) || in_array($id, $rules['sensitivity']['except'], true)) return;
+        $rule = &$rules['sensitivity'];
+        if (!isset($rule['scale'])) {
+            $rule['scale'] = 2;
+            $rule['pending'] = array_values(array_diff($this->ActiveKeys(), $rule['except'], [$id]));
+            $rule['value'] = $wake['sensitivity'];
+        } elseif (in_array($id, $rule['pending'] ?? [], true)) {
+            $rule['pending'] = array_values(array_diff($rule['pending'], [$id]));
+            if ($rule['value'] !== $wake['sensitivity']) $rule['except'][] = $id;
+        } else {
+            return;
+        }
+        if (!$rule['pending']) unset($rule['pending']);
+        $this->WriteAttributeString('SharedSettings', json_encode($rules, JSON_THROW_ON_ERROR));
+    }
+
     private function SyncDefaults(array $status): array
     {
         if (!$this->LinkConfirmed($status) || !empty($status['active']) || !empty($status['update']['busy']) ||
@@ -2563,6 +2600,7 @@ class ESPSprachassistent extends IPSModule
         if (!IPS_SemaphoreEnter($lock, 0)) return $status;
         try {
             $fields = $this->DeviceSettings($status);
+            $this->AdoptWakeScale($status['wake'] ?? []);
             $changes = $this->ValidateChanges(array_intersect_key($this->DefaultsForDevice(), $fields), $fields);
             if ($changes) {
                 $this->ApplyDeviceSettings($changes, $status);
@@ -2629,10 +2667,10 @@ class ESPSprachassistent extends IPSModule
             if (!in_array($item['type'], ['CheckBox','NumberSpinner','Select','PasswordTextBox','ValidationTextBox'], true)
                 || !preg_match('/^(?:Join_|Common_|Service_|ESP\d+_)\w+$/D', $name) || str_ends_with($name, '_SettingsSource')) continue;
             // The tile and the settings validator keep their numeric field schema.
-            if ($item['type'] === 'NumberSpinner' && ($item['suffix'] ?? '') === '%') {
+            if ($item['type'] === 'NumberSpinner' && (($item['suffix'] ?? '') === '%' || ($item['maximum'] ?? 0) === 418)) {
                 $item['type'] = 'HorizontalSlider';
                 $item['displayValue'] = true;
-                $item['caption'] .= ' (%)';
+                if ($item['suffix'] === '%') $item['caption'] .= ' (%)';
                 unset($item['suffix']);
             }
             $payload = '$' . $name;
