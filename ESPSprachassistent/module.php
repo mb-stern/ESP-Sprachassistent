@@ -6,6 +6,7 @@ require_once __DIR__ . '/../libs/ESPVoiceSearch.php';
 
 class ESPSprachassistent extends IPSModule
 {
+    private const DEVICE_PANEL_SUFFIX = ' · Individuelle Konfiguration';
     private const CONTROLS = ['pause', 'resume', 'stop', 'previous', 'next'];
     private const MODULE = '{AC4EC68E-0577-4D25-B53E-C43E9857FC74}';
     private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
@@ -764,7 +765,7 @@ class ESPSprachassistent extends IPSModule
         if ($shared !== '' && $shared !== 'Gemeinsame Einstellungen übernommen') $overview .= ' · ' . $shared;
         if ($overview !== $this->DGetBuffer('Overview')) {
             $this->DSetBuffer('Overview', $overview);
-            $this->DUpdateFormField('Overview', 'caption', $overview);
+            $this->DUpdateFormField('Overview', 'caption', $overview . self::DEVICE_PANEL_SUFFIX);
         }
         if ($caption !== $this->DGetBuffer('DeviceSummaryCaption')) {
             $this->DSetBuffer('DeviceSummaryCaption', $caption);
@@ -2389,7 +2390,7 @@ class ESPSprachassistent extends IPSModule
             $panels[$key] = ['type'=>'ExpansionPanel','name'=>'ESP' . $key . '_Overview',
                 'expanded'=>$this->At($key, fn() => !$this->HasConfirmedPairing()),
                 'caption'=>$this->At($key, fn() => $this->DGetBuffer('Overview') ?:
-                    $this->DeviceTileName() . ' · ' . ($this->HasConfirmedPairing() ? 'Status wird geprüft' : 'Kopplung ausstehend')),
+                    $this->DeviceTileName() . ' · ' . ($this->HasConfirmedPairing() ? 'Status wird geprüft' : 'Kopplung ausstehend')) . self::DEVICE_PANEL_SUFFIX,
                 'items'=>$controls];
         }
         $shared = $this->SharedForm($panels, $snapshots);
@@ -3017,7 +3018,7 @@ class ESPSprachassistent extends IPSModule
                 ...$exceptions[$id]
             ]];
         }
-        return [['type'=>'ExpansionPanel','caption'=>'Für alle ESPs','expanded'=>false,'items'=>$items]];
+        return [['type'=>'ExpansionPanel','caption'=>'Zentrale Konfiguration für alle ESPs','expanded'=>false,'items'=>$items]];
     }
 
     private function ExceptionFields(array &$exceptions, array $devices, string $prefix, string $caption, ?array $rule): void
