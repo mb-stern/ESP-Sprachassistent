@@ -2871,11 +2871,12 @@ class ESPSprachassistent extends IPSModule
         }
     }
 
-    private function AccessOverview(array $devices, array $snapshots, array $access): array
+    private function AccessOverview(array $devices, array $snapshots, array $access, string $only): array
     {
         $labels = [];
         $total = count($devices);
         foreach (self::SERVICES as $service=>$caption) {
+            if ($only !== $service) continue;
             $saved = $unknown = $missing = $connected = [];
             foreach ($devices as $device) {
                 $row = $snapshots[$device['key']] ?? [];
@@ -2888,11 +2889,7 @@ class ESPSprachassistent extends IPSModule
             if ($service === 'mcp') {
                 $caption = 'MCP-Token';
                 $endpoints = array_unique(array_filter(array_column($snapshots,'endpoint')));
-                if ($endpoints) {
-                    $address = count($endpoints) > 1 ? 'je Gerät unterschiedlich' : reset($endpoints);
-                    if (strpbrk($address, '?#@') !== false) $address = 'hinterlegt';
-                    $labels[] = ['type'=>'Label','caption'=>'MCP-Adresse · ' . $address];
-                }
+                if (count($endpoints) > 1) $labels[] = ['type'=>'Label','caption'=>'MCP-Adresse je ESP unterschiedlich'];
             }
             $text = $caption . ' · ' . count($saved) . ' von ' . $total . ' gespeichert';
             if (in_array($service,['test','diag'],true) && count($saved)>1)
@@ -2913,18 +2910,16 @@ class ESPSprachassistent extends IPSModule
         $access = $this->AccessRules();
         $fields = $this->SharedFields();
         $devices = $this->FleetDevicesArray();
-        $actual = $exceptions = $services = [];
+        $actual = $exceptions = $sections = [];
         foreach ($devices as $device) {
             $id = $device['key'];
             $actual[$id] = $this->At($id, fn() => json_decode($this->DGetBuffer('CommonFields'), true) ?: []);
         }
-        $items = [['type'=>'Label','caption'=>'Änderungen gelten für alle ESPs ausser den festgelegten Ausnahmen. Unveränderte Werte bleiben erhalten.']];
-        // Each shared value has one exception per ESP.
-        $basic = ['voice','idle_seconds','location','timezone'];
+        $items = [['type'=>'Label','caption'=>'Änderungen gelten für alle ESPs. Ausnahmen legst du beim jeweiligen Gerät fest.']];
         $groups = [
-            'Grundwerte'=>$basic,
-            'Sprachassistent'=>array_diff(self::DEFAULT_SHARED, $basic),
-            'Ton und Weckwort'=>array_diff(self::COMMON, self::DEFAULT_SHARED)
+            'Sprachassistent'=>['voice','idle_seconds','location','timezone','web_search','auto_memory'],
+            'Ton und Weckwort'=>['volume','speech_volume','sonos_speech_volume','gain','automatic_gain',
+                'enabled','coordinate','sensitivity','wake_tone','verify_local','noise_guard_mode']
         ];
         foreach ($groups as $title=>$keys) {
             $rows = [];
@@ -2963,8 +2958,7 @@ class ESPSprachassistent extends IPSModule
                 }
                 $this->ExceptionFields($exceptions, $devices, $prefix, $caption, $rule);
             }
-            if ($title === 'Grundwerte') array_push($items, ...$rows);
-            elseif ($rows) $items[] = ['type'=>'ExpansionPanel','caption'=>$title,'items'=>$rows];
+            if ($rows) $sections[$title] = $rows;
         }
         $different = [];
         foreach ($devices as $d) {
@@ -2974,15 +2968,16 @@ class ESPSprachassistent extends IPSModule
                 if (in_array($d['key'], ($key==='centre' ? $rules : $access)[$key]['except'] ?? [], true)) $names[] = $caption;
             if ($names) $different[] = ['type'=>'Label','caption'=>$d['name'] . ' · ' . implode(', ', $names)];
         }
-        if ($different) $services = [['type'=>'Label','caption'=>'Unterschiedliche Einstellungen je ESP'], ...$different];
-        $services[] = $this->CentreField();
-        array_push($services, ...$this->AccessOverview($devices, $snapshots, $access));
-        $edits = [];
+        $sections['Musikzentrale'] = [$this->CentreField()];
         $endpoints = array_column($snapshots, 'endpoint');
         $commonEndpoint = count($endpoints) === count($devices) && count(array_unique($endpoints)) === 1
             && strpbrk($endpoints[0], '?#@') === false ? $endpoints[0] : '';
         $this->ExceptionFields($exceptions, $devices, 'Common_centre', 'Musikzentrale', $rules['centre'] ?? null);
         foreach (self::SERVICES as $name=>$caption) {
+            $title = match ($name) {
+                'openai'=>'OpenAI', 'mcp'=>'MCP', 'test','diag'=>'Nextcloud'
+            };
+            $edits = $this->AccessOverview($devices, $snapshots, $access, $name);
             $rule = $access[$name] ?? null;
             $prefix = 'Service_' . $name;
             $values = array_column($snapshots, $name);
@@ -3002,16 +2997,17 @@ class ESPSprachassistent extends IPSModule
             }
             $edits[] = ['type'=>$link ? 'ValidationTextBox' : 'PasswordTextBox','name'=>$prefix . '_secret',
                 'caption'=>$name === 'mcp' ? 'MCP-Token' : $caption, 'width'=>'100%', 'value'=>$value];
+            if ($name === 'openai') $edits[] = ['type'=>'Label','caption'=>'Den gespeicherten Schlüssel nur bei einem Wechsel ersetzen.'];
+            if ($name === 'mcp') $edits[] = ['type'=>'Label','caption'=>'Die ESPs verwenden diese Adresse für die Haussteuerung. Bei einem Serverwechsel auch den Token eingeben.'];
+            if ($name === 'diag') $edits[] = ['type'=>'Label','caption'=>'Die Freigabelinks sind optional. Diagnose und Weckworttraining aktivierst du am jeweiligen ESP.'];
+            $sections[$title] = [...($sections[$title] ?? []), ...$edits];
             $this->ExceptionFields($exceptions, $devices, $prefix, $caption, $rule);
         }
-        array_splice($items, 1, 0, [
-            ...$services,
-            ['type'=>'ExpansionPanel','caption'=>'OpenAI, MCP und Nextcloud für alle ändern','items'=>[
-                ['type'=>'Label','caption'=>'Punkte zeigen gespeicherte Zugangsdaten an. Zum Ändern den gesamten Feldinhalt ersetzen.'],
-                ['type'=>'Label','caption'=>'Symcon verteilt neue Vorgaben auch an künftig gekoppelte ESPs. Bei einer neuen MCP-Adresse den Token mit eingeben.'],
-                ...$edits
-            ]]
-        ]);
+        foreach (['OpenAI','MCP','Sprachassistent','Ton und Weckwort','Musikzentrale','Nextcloud'] as $title) {
+            if (empty($sections[$title])) continue;
+            $items[] = ['type'=>'ExpansionPanel','caption'=>$title,'expanded'=>false,'items'=>$sections[$title]];
+        }
+        if ($different) $items[] = ['type'=>'ExpansionPanel','caption'=>'Unterschiedliche Einstellungen je ESP','expanded'=>false,'items'=>$different];
         foreach ($devices as $device) {
             $id = $device['key'];
             $panels[$id]['items'][] = [
