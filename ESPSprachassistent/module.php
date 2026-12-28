@@ -2628,6 +2628,13 @@ class ESPSprachassistent extends IPSModule
             $name = $item['name'] ?? '';
             if (!in_array($item['type'], ['CheckBox','NumberSpinner','Select','PasswordTextBox','ValidationTextBox'], true)
                 || !preg_match('/^(?:Join_|Common_|Service_|ESP\d+_)\w+$/D', $name) || str_ends_with($name, '_SettingsSource')) continue;
+            // The tile and the settings validator keep their numeric field schema.
+            if ($item['type'] === 'NumberSpinner' && ($item['suffix'] ?? '') === '%') {
+                $item['type'] = 'HorizontalSlider';
+                $item['displayValue'] = true;
+                $item['caption'] .= ' (%)';
+                unset($item['suffix']);
+            }
             $payload = '$' . $name;
             if (preg_match('/^(Common|Service)_(\w+)_(value|endpoint|secret|\d+)$/D', $name, $m)) {
                 $prefix = $m[1] . '_' . $m[2];
