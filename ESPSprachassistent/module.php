@@ -21,7 +21,7 @@ class ESPSprachassistent extends IPSModule
     {
         parent::Create();
         foreach (self::MODEL_OPTIONS as $role => $options) {
-            $this->RegisterPropertyString('Model' . ucfirst($role), array_key_first($options));
+            $this->RegisterPropertyString('Choice' . ucfirst($role), 'auto');
         }
         $this->RegisterAttributeString('SharedAccess', '{}');
         $this->RegisterAttributeString('AccessReceipts', '{}');
@@ -2639,80 +2639,82 @@ class ESPSprachassistent extends IPSModule
         $this->WriteAttributeString('SharedSettings', json_encode($rules, JSON_THROW_ON_ERROR));
     }
 
-    // Order within each role follows the supported upgrade path.
+    // Automatic selection uses the first available model, cheapest first.
     private const MODEL_OPTIONS = [
         'live' => [
-            'gpt-live-1.1' => 'GPT-Live-1.1 · 0,05 USD/aktive Minute',
-            'gpt-live-1.2' => 'GPT-Live-1.2 · 0,05 USD/aktive Minute',
+            'gpt-live-1.1' => 'GPT-Live-1.1',
+            'gpt-live-1.2' => 'GPT-Live-1.2 · gleicher Preis',
         ],
         'backend' => [
-            'gpt-5.6-luna' => 'GPT-5.6 Luna · 0,20 / 1,20 USD',
-            'gpt-6-luna' => 'GPT-6 Luna · 0,10 / 0,50 USD',
-            'gpt-6-sol' => 'GPT-6 Sol · 2 / 10 USD',
+            'gpt-6-luna' => 'GPT-6 Luna',
+            'gpt-5.6-luna' => 'GPT-5.6 Luna · ca. doppelt so teuer',
+            'gpt-6-sol' => 'GPT-6 Sol · 20-facher Preis',
         ],
         'web' => [
-            'gpt-6.1-terra' => 'GPT-6.1 Terra · 1 / 5 USD',
-            'gpt-6.3-astra' => 'GPT-6.3 Astra · 8 / 40 USD',
+            'gpt-6-luna' => 'GPT-6 Luna',
+            'gpt-6.1-terra' => 'GPT-6.1 Terra · 10-facher Textpreis',
+            'gpt-6.3-astra' => 'GPT-6.3 Astra · 80-facher Textpreis',
         ],
     ];
     private const MODEL_NAMES = ['live'=>'Sprachgespräch', 'backend'=>'Verarbeitung und MCP', 'web'=>'Websuche'];
 
-    private function ModelSelection(): array
+    private function ModelSelection(array $state): array
     {
         $result = [];
         foreach (self::MODEL_OPTIONS as $role => $options) {
-            $id = $this->ReadPropertyString('Model' . ucfirst($role));
-            $result[$role] = isset($options[$id]) ? $id : array_key_first($options);
+            $id = $this->ReadPropertyString('Choice' . ucfirst($role));
+            if (isset($options[$id])) {
+                $result[$role] = $id;
+                continue;
+            }
+            $available = !empty($state['known']) && is_array($state['available'] ?? null) ? $state['available'] : [];
+            $matches = array_intersect(array_keys($options), $available);
+            $current = $state['selected'][$role] ?? '';
+            // Keep existing settings until the ESP has a usable model list.
+            $result[$role] = $matches ? reset($matches) : (isset($options[$current]) ? $current : array_key_first($options));
         }
         return $result;
     }
 
     private function ModelControls(array $devices): array
     {
-        $selection = $this->ModelSelection();
-        $available = null;
-        $notes = [];
+        $items = [];
+        foreach (self::MODEL_OPTIONS as $role => $options) {
+            $choices = [['caption'=>'Automatisch · günstigstes verfügbares Modell','value'=>'auto']];
+            foreach ($options as $key => $label) {
+                $choices[] = ['caption'=>$label,'value'=>$key];
+            }
+            $items[] = ['type'=>'Select','name'=>'Choice' . ucfirst($role),'caption'=>self::MODEL_NAMES[$role],'width'=>'100%','options'=>$choices];
+        }
+        $items[] = ['type'=>'Label','caption'=>'Vergleich mit dem ersten Modell je Liste. Die Suchgebühr ist bei allen gleich.'];
+        $pending = [];
         foreach ($devices as $device) {
             if (!$device['paired']) continue;
             $state = $this->At($device['key'], fn() => json_decode($this->DGetBuffer('ModelStatus'), true));
-            $ids = !empty($state['known']) && is_array($state['available'] ?? null) ? $state['available'] : [];
-            $available = $available === null ? $ids : array_intersect($available, $ids);
+            if (empty($state['known'])) {
+                $pending[] = $device['name'];
+                if (!$state) continue;
+            }
             $info = [];
-            if (!$state) $info[] = 'Modellstatus ausstehend (ab Firmware 0.50.114)';
-            elseif (empty($state['known'])) $info[] = 'Modellliste ausstehend';
-            foreach ($selection as $role => $id) {
+            foreach ($this->ModelSelection($state) as $role => $id) {
                 $actual = $state['active'][$role] ?? '';
                 if (in_array($role, $state['missing'] ?? [], true)) {
                     $info[] = self::MODEL_NAMES[$role] . ' ohne verfügbares Ersatzmodell';
                 } elseif ($actual !== '' && $actual !== $id) {
-                    $info[] = self::MODEL_NAMES[$role] . ' aktiv mit ' . (self::MODEL_OPTIONS[$role][$actual] ?? $actual);
+                    $info[] = self::MODEL_NAMES[$role] . ' aktiv mit ' . explode(' · ', self::MODEL_OPTIONS[$role][$actual] ?? $actual)[0];
                 }
             }
-            if ($info) $notes[] = ['type'=>'Label','caption'=>$device['name'] . ' · ' . implode(' · ', $info)];
+            if ($info) $items[] = ['type'=>'Label','caption'=>$device['name'] . ' · ' . implode(' · ', $info)];
         }
-        $items = [['type'=>'Label','caption'=>'Modellvorgaben für alle ESPs · Auswahl bei neueren, gemeinsam verfügbaren Modellen.']];
-        foreach ($selection as $role => $id) {
-            $options = self::MODEL_OPTIONS[$role];
-            $choices = [['caption'=>$options[$id], 'value'=>$id]];
-            $newer = array_slice($options, array_search($id, array_keys($options), true) + 1);
-            foreach ($newer as $key => $label) {
-                if (in_array($key, $available ?? [], true)) $choices[] = ['caption'=>$label,'value'=>$key];
-            }
-            $items[] = count($choices) > 1
-                ? ['type'=>'Select','name'=>'Model' . ucfirst($role),'caption'=>self::MODEL_NAMES[$role],'width'=>'100%','options'=>$choices]
-                : ['type'=>'Label','caption'=>self::MODEL_NAMES[$role] . ' · ' . $options[$id]];
-        }
-        $items[] = ['type'=>'Label','caption'=>'Weckwortprüfung · GPT-Transcribe · 0,0045 USD/Minute bei aktiver OpenAI-Prüfung'];
-        $items[] = ['type'=>'Label','caption'=>'Standardpreise Dezember 2026. Verarbeitung und Websuche je Million Eingabe- / Ausgabetokens. Die Gesprächszeit kommt separat dazu.'];
-        $items[] = ['type'=>'Label','caption'=>'Pro Websuche zusätzlich 0,01 USD je Aufruf und die verwendeten Such-Tokens.'];
-        return [...$items, ...$notes];
+        if ($pending) $items[] = ['type'=>'Label','caption'=>'Modellliste ausstehend (ab Firmware 0.50.114) · ' . implode(', ', $pending)];
+        return $items;
     }
 
     private function ModelsPending(array $status): bool
     {
         $reported = $status['openai_models']['selected'] ?? null;
         if (!is_array($reported)) return false;
-        $wanted = $this->ModelSelection();
+        $wanted = $this->ModelSelection($status['openai_models']);
         return array_keys(array_intersect_key($wanted, $reported)) === array_keys($wanted)
             && (bool) array_diff_assoc($wanted, $reported);
     }
@@ -2735,7 +2737,7 @@ class ESPSprachassistent extends IPSModule
             if ((int) $this->DGetBuffer('RetryAccess') <= time()) {
                 $status = $this->SyncAccess($status);
                 if ($this->ModelsPending($status)) {
-                    $this->Api('/api/assistant', ['models'=>$this->ModelSelection()], 5);
+                    $this->Api('/api/assistant', ['models'=>$this->ModelSelection($status['openai_models'])], 5);
                     $status = $this->PairedStatus();
                 }
                 $this->DSetBuffer('SharedError', '');
@@ -3110,7 +3112,6 @@ class ESPSprachassistent extends IPSModule
             }
             $edits[] = ['type'=>$link ? 'ValidationTextBox' : 'PasswordTextBox','name'=>$prefix . '_secret',
                 'caption'=>$name === 'mcp' ? 'MCP-Token' : $caption, 'width'=>'100%', 'value'=>$value];
-            if ($name === 'openai') $edits[] = ['type'=>'Label','caption'=>'Den gespeicherten Schlüssel nur bei einem Wechsel ersetzen.'];
             if ($name === 'mcp') $edits[] = ['type'=>'Label','caption'=>'Die ESPs verwenden diese Adresse für die Haussteuerung. Bei einem Serverwechsel auch den Token eingeben.'];
             if ($name === 'diag') $edits[] = ['type'=>'Label','caption'=>'Die Freigabelinks sind optional. Diagnose und Weckworttraining aktivierst du am jeweiligen ESP.'];
             $sections[$title] = [...($sections[$title] ?? []), ...$edits];

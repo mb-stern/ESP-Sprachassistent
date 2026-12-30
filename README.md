@@ -8,7 +8,7 @@ Der ESP erkennt «Hey Symcon» lokal. Für das anschliessende Sprachgespräch be
 
 ## OpenAI-Modelle
 
-Ab Firmware 0.50.114 findest du unter **Zentrale Konfiguration → OpenAI** die Modellvorgaben und Richtpreise für alle gekoppelten ESPs. Für Gespräche ist GPT-Live-1.1 voreingestellt. Eine Auswahl erscheint erst, wenn alle gekoppelten ESPs eine neuere unterstützte Alternative melden. Speichere Änderungen wie gewohnt in Symcon. Laufende Gespräche bleiben unberührt. GPT-Transcribe prüft weiterhin das Weckwort, sofern die OpenAI-Prüfung eingeschaltet ist.
+Ab Firmware 0.50.114 findest du unter **Zentrale Konfiguration → OpenAI** die Modellauswahl für alle gekoppelten ESPs. Für Gespräche ist GPT-Live-1.1 voreingestellt. Ab Modul 0.3.22 ist für alle drei Funktionen die automatische Wahl des günstigsten unterstützten Modells voreingestellt. Du kannst vor dem Firmware-Update eine feste Auswahl speichern. Die Preisvergleiche beziehen sich auf die jeweils erste Modelloption. Bei der Websuche kommt die gleiche Suchgebühr hinzu. Speichere Änderungen wie gewohnt in Symcon. Laufende Gespräche bleiben unberührt. GPT-Transcribe prüft weiterhin das Weckwort, sofern die OpenAI-Prüfung eingeschaltet ist.
 
 Die ESPs prüfen den Modellkatalog nach dem WLAN-Verbindungsaufbau und danach täglich. Fällt eine Modellfreigabe weg, nutzt der betroffene ESP nach Möglichkeit eine kompatible, höchstens gleich teure Alternative. Die zentrale Vorgabe bleibt erhalten. Abweichungen erscheinen beim erneuten Öffnen der Konfiguration. Die [OpenAI-Preise](https://developers.openai.com/api/docs/pricing) sind Richtwerte und werden mit dem Modul aktualisiert.
 
