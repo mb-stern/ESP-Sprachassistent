@@ -6,6 +6,12 @@ Der ESP erkennt «Hey Symcon» lokal. Für das anschliessende Sprachgespräch be
 
 **Die Musikzentrale ist optional.** Auch ohne sie kann der Assistent über den Lautsprecher am ESP, Sonos, Bose SoundTouch oder einen LMS-Player antworten. Wenn du Musik aus deiner Bibliothek oder Webradio per Sprache auswählen und steuern möchtest, verbindest du den ESP mit der separaten [Musikzentrale](https://github.com/mb-stern/Musikzentrale/tree/development).
 
+## OpenAI-Modelle
+
+Ab Firmware 0.50.114 findest du unter **Zentrale Konfiguration → OpenAI** die Modellvorgaben und Richtpreise für alle gekoppelten ESPs. Für Gespräche ist GPT-Live-1.1 voreingestellt. Eine Auswahl erscheint erst, wenn alle gekoppelten ESPs eine neuere unterstützte Alternative melden. Speichere Änderungen wie gewohnt in Symcon. Laufende Gespräche bleiben unberührt. GPT-Transcribe prüft weiterhin das Weckwort, sofern die OpenAI-Prüfung eingeschaltet ist.
+
+Die ESPs prüfen den Modellkatalog nach dem WLAN-Verbindungsaufbau und danach täglich. Fällt eine Modellfreigabe weg, nutzt der betroffene ESP nach Möglichkeit eine kompatible, höchstens gleich teure Alternative. Die zentrale Vorgabe bleibt erhalten. Abweichungen erscheinen beim erneuten Öffnen der Konfiguration. Die [OpenAI-Preise](https://developers.openai.com/api/docs/pricing) sind Richtwerte und werden mit dem Modul aktualisiert.
+
 ## Unterstützte Lautsprecher
 
 Die gemeinsame Firmware erkennt beim Start automatisch, welches der beiden Waveshare-Boards angeschlossen ist. Du musst beim Installieren kein Hardwareprofil auswählen.
