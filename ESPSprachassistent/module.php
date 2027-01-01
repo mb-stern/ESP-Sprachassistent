@@ -404,9 +404,13 @@ class ESPSprachassistent extends IPSModule
             header('Content-Type: application/json');
             echo '{"ok":true}';
         } elseif (($request = json_decode($body, true, 12)) && is_array($request) &&
-            ($request['event'] ?? '') === 'music' &&
+            in_array($request['event'] ?? '', ['music','firmware'], true) &&
             ($request['device_id'] ?? '') === $this->DReadAttributeString('LinkDevice')) {
             header('Content-Type: application/json');
+            if ($request['event'] === 'firmware') {
+                echo json_encode($this->VoiceFirmware($request), JSON_INVALID_UTF8_SUBSTITUTE);
+                return;
+            }
             $centre = $this->SelectedCentre();
             echo $centre > 0
                 ? MUSIKZENTRALE_VoiceMusic($centre, json_encode($request, JSON_THROW_ON_ERROR))
@@ -782,7 +786,7 @@ class ESPSprachassistent extends IPSModule
         if ($shared !== '' && $shared !== 'Gemeinsame Einstellungen übernommen') $overview .= ' · ' . $shared;
         if ($overview !== $this->DGetBuffer('Overview')) {
             $this->DSetBuffer('Overview', $overview);
-            $this->DUpdateFormField('Overview', 'caption', $overview . self::DEVICE_PANEL_SUFFIX);
+            $this->DUpdateFormField('Overview', 'caption', $overview . (count($this->ActiveKeys()) > 1 ? self::DEVICE_PANEL_SUFFIX : ''));
         }
         if ($caption !== $this->DGetBuffer('DeviceSummaryCaption')) {
             $this->DSetBuffer('DeviceSummaryCaption', $caption);
@@ -978,6 +982,88 @@ class ESPSprachassistent extends IPSModule
         } catch (RuntimeException $error) {
             $this->DUpdateFormField($name . 'Status', 'caption', $error->getMessage());
         }
+    }
+
+    // The requesting ESP checks itself and queues its own OTA after the conversation.
+    // Peers always use their own configured manifests. No URLs or secrets cross this hook.
+    private function VoiceFirmware(array $request): array
+    {
+        $invalid = ['handled'=>true,'ok'=>false,'accepted'=>false,'error'=>'Ungültige Anfrage oder unbekanntes Ziel.'];
+        $tool = $request['tool'] ?? '';
+        $install = $tool === 'speaker_update_install';
+        $args = $request['arguments'] ?? null;
+        if (!$this->HasConfirmedPairing() || !is_array($args) ||
+            (!$install && ($tool !== 'speaker_update_check' || $args !== []))) return $invalid;
+        $source = $args['source'] ?? '';
+        $target = $args['target'] ?? '';
+        if ($install && (count($args) !== 2 || !is_string($target) ||
+            !in_array($source, ['github','nextcloud'], true))) return $invalid;
+        $origin = $this->Key();
+        $rows = [];
+        foreach ($this->FleetDevicesArray() as $device) {
+            $id = $device['key'];
+            if (!$device['paired'] || $id === $origin ||
+                ($install && $target !== 'all' && $target !== (string)$id)) continue;
+            $rows[$id] = ['target'=>(string)$id,'name'=>$device['name']];
+        }
+        if ($install && !$rows && $target !== 'all') return $invalid;
+        $deadline = microtime(true) + 21;
+        $ok = true;
+        foreach ($install ? [$source] : ['github','nextcloud'] as $channel) {
+            $test = $channel === 'nextcloud';
+            $waiting = [];
+            $end = min($deadline, microtime(true) + ($install ? 17 : 10));
+            foreach (array_keys($rows) as $id) {
+                $rows[$id][$channel] = 'check_failed';
+                if (microtime(true) >= $end) { $ok = false; continue; }
+                try {
+                    $status = $this->At($id, fn() => $this->PairedStatus());
+                    $u = $status['update'] ?? [];
+                    $rows[$id]['installed_version'] = $u['installed_version'] ?? '';
+                    if ($test && empty($u['test']['url']) && empty($u['test']['configured'])) {
+                        $rows[$id][$channel] = 'not_configured';
+                        if ($install) $ok = false;
+                        continue;
+                    }
+                    if (!empty($status['active']) || !empty($u['busy']) || !empty($u['voice_pending'])) {
+                        $rows[$id][$channel] = 'busy';
+                        $ok = false;
+                        continue;
+                    }
+                    $this->At($id, fn() => $this->Api('/api/update', ['action'=>$test ? 'check_test' : 'check'], 3));
+                    $waiting[$id] = true;
+                } catch (RuntimeException $e) { $ok = false; }
+            }
+            while ($waiting && microtime(true) < $end) {
+                usleep(150000);
+                foreach (array_keys($waiting) as $id) {
+                    if (microtime(true) >= $end) break;
+                    try {
+                        $status = $this->At($id, fn() => $this->PairedStatus());
+                        $u = $status['update'] ?? [];
+                        if (!empty($u['busy'])) continue;
+                        $offer = $test ? ($u['test'] ?? []) : $u;
+                        $version = $offer['available'] ?? '';
+                        if ($version !== '') {
+                            $rows[$id][$channel] = ['available'=>$version];
+                            if ($install) {
+                                $this->At($id, fn() => $this->StartFirmwareInstall($test, $status,
+                                    [$version, $offer['sha256'] ?? '']));
+                                $rows[$id][$channel]['result'] = 'install_started';
+                            }
+                        } elseif (!empty($offer['server_version'])) {
+                            $rows[$id][$channel] = ['no_newer_version'=>$offer['server_version']];
+                        } else $ok = false;
+                    } catch (RuntimeException $e) {
+                        $ok = false;
+                        $rows[$id][$channel] = $install ? 'install_unconfirmed' : 'check_failed';
+                    }
+                    unset($waiting[$id]);
+                }
+            }
+            if ($waiting) $ok = false;
+        }
+        return ['handled'=>true,'accepted'=>true,'ok'=>$ok,'here'=>$this->DeviceTileName(),'others'=>array_values($rows)];
     }
 
     private function StartFirmwareInstall(bool $test, array $status, array $offer): void
@@ -2359,6 +2445,7 @@ class ESPSprachassistent extends IPSModule
             }
             if ($add) $items[] = ['type'=>'ExpansionPanel','caption'=>'ESP hinzufügen','expanded'=>true,'items'=>$add];
         }
+        $single = count($this->ActiveKeys()) === 1;
         $panels = $snapshots = [];
         foreach ($this->ActiveKeys() as $key) {
             $deviceForm = json_decode($this->At($key, fn() => $this->OneForm()), true, 24, JSON_THROW_ON_ERROR);
@@ -2385,7 +2472,7 @@ class ESPSprachassistent extends IPSModule
             if ($managed) {
                 foreach ($controls['sections'] as &$section) $this->PrefillManagedInputs($section, $managed);
                 unset($section);
-                array_unshift($controls, ['type'=>'Label','caption'=>'Zentral verwaltet · ' .
+                if (!$single) array_unshift($controls, ['type'=>'Label','caption'=>'Zentral verwaltet · ' .
                     implode(', ', array_intersect_key(self::SERVICES, $managed))]);
             }
             $prefix = 'ESP' . $key . '_';
@@ -2414,6 +2501,9 @@ class ESPSprachassistent extends IPSModule
                 $controls[] = ['type'=>'ExpansionPanel','caption'=>'Verbindung',
                     'expanded'=>!$this->HasConfirmedPairing(),'items'=>$connection];
             }
+            if ($single) {
+                $sections['OpenAI'] = [...($sections['OpenAI'] ?? []), ...$this->ModelControls($this->FleetDevicesArray())];
+            }
             $header = $extras = [];
             foreach ($controls as $control) {
                 if ($control['type'] === 'ExpansionPanel') $extras[] = $control;
@@ -2423,10 +2513,10 @@ class ESPSprachassistent extends IPSModule
             $panels[$key] = ['type'=>'ExpansionPanel','name'=>'ESP' . $key . '_Overview',
                 'expanded'=>$this->At($key, fn() => !$this->HasConfirmedPairing()),
                 'caption'=>$this->At($key, fn() => $this->DGetBuffer('Overview') ?:
-                    $this->DeviceTileName() . ' · ' . ($this->HasConfirmedPairing() ? 'Status wird geprüft' : 'Kopplung ausstehend')) . self::DEVICE_PANEL_SUFFIX,
+                    $this->DeviceTileName() . ' · ' . ($this->HasConfirmedPairing() ? 'Status wird geprüft' : 'Kopplung ausstehend')) . (count($this->ActiveKeys()) > 1 ? self::DEVICE_PANEL_SUFFIX : ''),
                 'items'=>$controls];
         }
-        $shared = $this->SharedForm($panels, $snapshots);
+        $shared = $single ? [] : $this->SharedForm($panels, $snapshots);
         $configuration = [...$items, ...$shared, ...array_values($panels)];
         $this->BindForm($configuration);
         array_unshift($form['elements'], ['type'=>'ValidationTextBox','name'=>'FormRevision','visible'=>false]);
@@ -2847,7 +2937,7 @@ class ESPSprachassistent extends IPSModule
             ? ['endpoint'=>$rule['endpoint'],'secret'=>''] : ['value'=>$rule['value']]);
         $entry['except'][] = $id;
         $fields[$prefix] = $entry;
-        $this->UpdateFormField($prefix . '_' . $id, 'value', true);
+        if (count($this->ActiveKeys()) > 1) $this->UpdateFormField($prefix . '_' . $id, 'value', true);
     }
 
     public function DraftField(string $revision, string $name, string $json): void

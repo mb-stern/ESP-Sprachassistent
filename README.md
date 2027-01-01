@@ -23,6 +23,18 @@ Die gemeinsame Firmware erkennt beim Start automatisch, welches der beiden Waves
 
 Beide Geräte lassen sich auch mit «Hey Symcon» wecken. **Beim 1.85B startet ein kurzer Druck auf BOOT das Gerät neu.** Halte BOOT rund drei Sekunden gedrückt und lass die Taste los, um das Setup-WLAN zu öffnen.
 
+## Firmware per Sprache aktualisieren
+
+Mit Firmware 0.50.117 und Modul 0.3.23 fragt «Hey Symcon, gibt es Updates?» die reguläre GitHub-Version und die eingerichtete Nextcloud-Testversion ab. Für weitere gekoppelte ESPs prüft Symcon die Quellen jedes Geräts einzeln. Die Suche startet keine Installation.
+
+- «Installiere die Testversion von Nextcloud hier.»
+- «Installiere das reguläre Update im Büro.»
+- «Installiere die Testversion auf allen Lautsprechern.»
+
+Jeder ESP verwendet seinen eigenen Link und installiert nur eine neuere, passende Version. Andere freie Geräte können sofort mit dem Update beginnen. Der angesprochene ESP wartet bis zum Ende des Gesprächs. Den Neustart kannst du in der Kachel prüfen. Sprachbefehle können Updates auf allen gekoppelten Geräten auslösen, ohne separate Benutzeranmeldung.
+
+Bei nur einem ESP findest du die Modellauswahl direkt unter **OpenAI** am Gerät. Ab zwei ESPs erscheint die zentrale Konfiguration.
+
 ## Firmware installieren und WLAN einrichten
 
 1. Unter [GitHub Releases](https://github.com/mb-stern/ESP-Sprachassistent/releases) das USB-Vollimage `symcon-speaker-beta-<Version>.bin` herunterladen. Die Unterstützung für das 1.85B beginnt mit Beta 0.50.87. Ältere Images sind nur für das Audio-Board ausgelegt.
